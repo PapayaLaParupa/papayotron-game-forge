@@ -1,0 +1,10 @@
+# Ferramenta limitando? Crie a ferramenta
+
+Se alguma ferramenta está **limitando o Claude** (não faz o que o trabalho precisa, tem limite que trava, ou **algo está indisponível** nela: recurso que falta, formato que não exporta, passo manual repetitivo, API sem endpoint para aquilo), **não desista, não deixe o jogo pela metade e não empurre o trabalho para o usuário**. Crie uma ferramenta própria que resolva o problema.
+
+- **Quando:** a limitação aparece e não há alternativa já disponível que resolva (outra ferramenta, outro modelo, outra rota da gerando-assets-de-jogo). Primeiro procure a alternativa existente; só se não houver, construa. O mesmo vale para uma ferramenta que o editor de mapas ou o fluxo do jogo precisem e que não exista.
+- **O que criar:** a menor ferramenta que resolve de verdade: script (Python, Node, Blender `bpy`, ffmpeg), conversor/importador/exportador, linha de comando, extensão do editor de mapas, gerador de dados, validador, automação headless de um passo repetitivo, ou um pequeno servidor/MCP local quando fizer sentido. Prefira o simples e reutilizável.
+- **Onde:** em `tools/` do projeto, com um `README` curto (o que faz, como rodar, entradas e saídas) e um teste ou exemplo que prove que funciona. Se a ferramenta serve a vários jogos, avise o usuário que vale virar skill.
+- **Prova:** rode a ferramenta, confira a saída de verdade (arquivo aberto, imagem vista, teste passando) e só então use no jogo. Se ela não resolver, diga o que faltou em vez de fingir que funcionou.
+- **Limites:** a ferramenta criada **não contorna** regras de segurança, permissões, termos de serviço, licenças, limites de orçamento (os tetos do `design/FERRAMENTAS.md`) nem acessos que o usuário não deu. Não crie contas, não digite senhas, não grave chaves em arquivos versionados e não tome o mouse nem o navegador do usuário. Se a única saída exigir algo assim, pare e pergunte.
+- **Registro:** anote no `DECISIONS`/`LESSONS.md` do projeto qual limitação apareceu, qual ferramenta foi criada e onde está. Na entrega, diga em uma linha que ferramenta nova nasceu e o que ela destrava.

@@ -1,0 +1,103 @@
+diff --git a/demo/body_worker.go b/demo/body_worker.go
+index 6392111..042bfe6 100644
+--- a/demo/body_worker.go
++++ b/demo/body_worker.go
+@@ -12,7 +12,6 @@ import (
+ 	"path/filepath"
+ 	"strconv"
+ 	"strings"
+-	"syscall"
+ )
+ 
+ func (c config) bodyEnvironment(inherited []string) []string {
+@@ -57,7 +56,7 @@ func (a *app) runBodySequence(ctx context.Context, id string, frames [][]string,
+ 		args = append(args, "--bf16")
+ 	}
+ 	cmd := exec.CommandContext(ctx, c.bodyRunner, args...)
+-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
++	setProcessGroup(cmd)
+ 	cmd.Env = c.bodyEnvironment(os.Environ())
+ 	stdin, err := cmd.StdinPipe()
+ 	if err != nil {
+@@ -86,7 +85,7 @@ func (a *app) runBodySequence(ctx context.Context, id string, frames [][]string,
+ 			select {
+ 			case <-done:
+ 			default:
+-				_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
++				killProcessGroup(cmd)
+ 				<-done
+ 			}
+ 		}
+diff --git a/demo/proc_unix.go b/demo/proc_unix.go
+new file mode 100644
+index 0000000..9f5013b
+--- /dev/null
++++ b/demo/proc_unix.go
+@@ -0,0 +1,12 @@
++//go:build !windows
++
++package main
++
++import (
++	"os/exec"
++	"syscall"
++)
++
++func setProcessGroup(cmd *exec.Cmd) { cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true} }
++
++func killProcessGroup(cmd *exec.Cmd) { _ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+diff --git a/demo/proc_windows.go b/demo/proc_windows.go
+new file mode 100644
+index 0000000..891cf8a
+--- /dev/null
++++ b/demo/proc_windows.go
+@@ -0,0 +1,10 @@
++//go:build windows
++
++package main
++
++import "os/exec"
++
++// Windows has no POSIX process groups; the SAM3D worker spawns no children.
++func setProcessGroup(cmd *exec.Cmd) {}
++
++func killProcessGroup(cmd *exec.Cmd) { _ = cmd.Process.Kill() }
+diff --git a/tools/pipeline.cpp b/tools/pipeline.cpp
+index b29c9f0..5dfe609 100644
+--- a/tools/pipeline.cpp
++++ b/tools/pipeline.cpp
+@@ -438,7 +438,7 @@ int offline_sequence(int argc,char **argv){
+         char name[32];std::snprintf(name,sizeof(name),"%06u.gpose",i);save_pose((std::filesystem::path(argv[10])/name).string(),sample);
+     }
+     const auto glb=std::filesystem::path(argv[10])/"motion.glb";
+-    api(gemx_export_skeleton_samples_glb(session.get(),&skeleton,real(argv[11]),glb.c_str(),error,sizeof(error)),error);
++    api(gemx_export_skeleton_samples_glb(session.get(),&skeleton,real(argv[11]),glb.string().c_str(),error,sizeof(error)),error);
+     return 0;
+ }
+ 
+diff --git a/src/model.cpp b/src/model.cpp
+index ffda063..4b5c0fb 100644
+--- a/src/model.cpp
++++ b/src/model.cpp
+@@ -35,12 +35,20 @@ model::model(const std::string &path,ggml_backend_buffer_type_t buffer_type,
+     std::unique_ptr<FILE,file_closer> file(std::fopen(path.c_str(),"rb"));
+     require(file!=nullptr,"cannot reopen GEM-X GGUF data");
+     std::vector<unsigned char> bytes;
++    // long is 32-bit on Windows: plain fseek cannot reach past 2 GB (vitpose-f32.gguf is 3.4 GB).
++    auto seek=[&](size_t offset){
++#ifdef _WIN32
++        return _fseeki64(file.get(),static_cast<long long>(offset),SEEK_SET);
++#else
++        return std::fseek(file.get(),static_cast<long>(offset),SEEK_SET);
++#endif
++    };
+     for(size_t i=0;i<count;++i){
+         const char *name=gguf_get_tensor_name(gguf_,i);
+         auto *value=tensors_.at(name);
+         const size_t size=ggml_nbytes(value);
+         bytes.resize(size);
+-        require(std::fseek(file.get(),static_cast<long>(base+gguf_get_tensor_offset(gguf_,i)),SEEK_SET)==0 &&
++        require(seek(base+gguf_get_tensor_offset(gguf_,i))==0 &&
+                 std::fread(bytes.data(),1,size,file.get())==size,"truncated GEM-X GGUF tensor data");
+         ggml_backend_tensor_set(value,bytes.data(),0,size);
+     }

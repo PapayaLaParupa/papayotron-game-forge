@@ -1,0 +1,26 @@
+# Sons do jogo: bancos de áudio reais e Bfxr
+
+Efeitos sonoros e ambiências vêm de bancos gratuitos com sons gravados ou produzidos por pessoas, ou do **Bfxr** (bfxr.net), um gerador de efeitos gratuito. Não gere SFX com código próprio (Web Audio, osciladores, ruído procedural) como solução final. Fora o Bfxr, síntese só é aceita se o usuário pedir, ou como placeholder temporário quando nenhuma fonte abaixo tiver o som; nesse caso marque como `PLACEHOLDER` no `CREDITS.md` e avise o usuário. Música segue o fluxo da skill `gerando-assets-de-jogo`. Se o usuário tiver uma IA de efeitos sonoros no `FERRAMENTAS.md` (ex.: ElevenLabs), siga a regra da `gerando-assets-de-jogo` para os sons mais importantes e use esta página para o resto.
+
+## Ordem das fontes
+
+1. **Kenney** (kenney.nl, pacotes de áudio): CC0, sem crédito obrigatório, sem conta. Primeira escolha para UI, impactos, retrô, RPG e sci-fi. Usar sons do mesmo pacote dá coerência.
+2. **Freesound** (freesound.org): o maior acervo; para sons específicos (passos em cascalho, porta de madeira, chuva). Filtre por **CC0**; aceite CC-BY só registrando o crédito. Se houver um MCP do Freesound configurado, use-o; se não, use a API com a chave em variável de ambiente (`FREESOUND_API_KEY`). Sem chave, peça ao usuário para configurá-la, nunca no chat. O download do arquivo original pela API exige login OAuth; quando não houver, use o preview HQ (ogg/mp3) que a API entrega.
+3. **OpenGameArt** (opengameart.org): sem conta. Prefira CC0; CC-BY e OGA-BY exigem crédito. Evite GPL e qualquer licença NC (não comercial) salvo se o usuário confirmar que o jogo não será vendido.
+4. **Sonniss GDC Game Audio Bundle** (sonniss.com/gameaudiogdc): royalty-free, uso comercial, sem crédito, qualidade de estúdio. São dezenas de GB por ano: **não baixe sozinho**. Use a pasta local que o usuário indicar (pergunte uma vez onde ela fica, se não souber) e busque nela por nome de arquivo e pasta.
+5. **Bfxr** (bfxr.net): gerador de efeitos por parâmetros (sucessor do sfxr), sem conta. Use como alternativa de criação:
+   - **Quando:** em jogos retrô, 8/16-bit, pixel art, arcade e chiptune pode ser a **primeira escolha** para pulo, moeda, tiro, explosão, power-up, dano e UI; em qualquer estilo, quando os bancos acima não tiverem o som ou quando precisar de variações de um som que já funciona. Em jogos realistas, só para UI e feedback abstrato.
+   - **Como:** se houver o `bfxr-mcp` (ou outro MCP do Bfxr) configurado, use-o. Senão, use o site no navegador embutido do app, nunca o Chrome do usuário sem ele pedir, ou renderize os parâmetros com a biblioteca `jsfxr` (mesmo motor) por script. Gere 3 a 5 candidatos por evento, escolha pelo resultado da verificação abaixo e mantenha o estilo coerente entre os sons do jogo.
+   - **Saída:** sempre um arquivo `.wav` exportado (tratado e convertido como os demais), nunca síntese em tempo de execução no jogo. Guarde junto o **link do Bfxr** (`https://www.bfxr.net/?sfx=...`) ou o arquivo `.bfxr` de cada som no `CREDITS.md`, para o usuário abrir, ouvir e ajustar no ouvido.
+
+Nenhuma dessas fontes exige criar conta. Não crie contas nem faça login. Se o ambiente bloquear o download ou o site (rede restrita), diga isso em uma linha e peça ao usuário para baixar o pacote ou o link indicado; não tente contornar o bloqueio.
+
+## Como integrar
+
+- **Liste antes de buscar ou gerar:** para cada evento do jogo (pulo, ataque, acerto, morte, coleta, UI, passos, ambiência), defina o som desejado e de qual fonte ele deve vir. Prefira poucos pacotes coerentes a 40 fontes misturadas, e não misture sons de Bfxr com sons realistas no mesmo tipo de evento sem intenção.
+- **Pacotes brutos fora do projeto:** baixe ZIPs e bancos para uma pasta de biblioteca fora do jogo (ex.: `_audio-library/` ao lado do projeto). Para dentro do jogo vão só as cópias usadas, em `assets/audio/sfx/<categoria>/nome_descritivo.ext`.
+- **Tratamento com ffmpeg:** corte silêncio do início e do fim, normalize o volume (loudness consistente entre sons), converta para o formato da engine (Godot: `.wav` para SFX curtos, `.ogg` para loops e ambiências; web: `.ogg` com fallback `.mp3`). Loops precisam emendar sem clique.
+- **Variação:** para sons repetitivos (passos, golpes, tiros), use 2 a 4 variantes (no Bfxr, use as mutações de um som aprovado) ou leve variação de pitch e volume no código.
+- **Crédito obrigatório em arquivo:** mantenha `assets/audio/CREDITS.md` com uma linha por arquivo usado: nome no projeto, fonte, autor, licença e URL (para o Bfxr: "gerado no Bfxr" e o link `?sfx=`). Se houver qualquer CC-BY ou OGA-BY, inclua os créditos na tela de créditos ou no README do jogo.
+- **Verificação sem ouvir:** você não escuta o áudio. Confira por ffmpeg/ffprobe duração, pico, silêncio e se o arquivo carrega no jogo sem erro no log. Não marque o áudio como aprovado: na entrega, liste os sons escolhidos por evento (com o link do Bfxr quando houver) para o usuário ouvir e trocar o que não gostar.
+- **Limpeza e backup:** variações baixadas ou geradas e não usadas são "substituídas" na limpeza de fim de sessão. O backup leva só os sons em uso e o `CREDITS.md` (com os links do Bfxr); pacotes brutos são reobtíveis e não entram.

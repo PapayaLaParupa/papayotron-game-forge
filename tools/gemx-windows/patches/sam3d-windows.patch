@@ -1,0 +1,59 @@
+diff --git a/apps/body_infer.c b/apps/body_infer.c
+index ec22cd8..274ba0c 100644
+--- a/apps/body_infer.c
++++ b/apps/body_infer.c
+@@ -7,6 +7,10 @@
+ #include <stdlib.h>
+ #include <string.h>
+ #include <time.h>
++#ifdef _WIN32
++#include <fcntl.h>
++#include <io.h>
++#endif
+ static double monotonic_ms(void){struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);return (double)t.tv_sec*1000.0+(double)t.tv_nsec/1000000.0;}
+ static char error[512];
+ static uint32_t backbone_precision=S3D_BACKBONE_F32;
+@@ -105,6 +109,10 @@ int main(int argc,char **argv){
+     }
+     fprintf(stderr,"Body inference: crop=%u intermediate_mask=%u correctives=%u slim=%u gem_features=%u\n",body_crop,body_mask,body_correctives,body_slim,body_gem_features);
+     if(argc<2 || strcmp(argv[1],"--worker"))return infer_main(argc,argv,NULL);
++#ifdef _WIN32
++    /* Worker frames are binary length-prefixed paths; text mode would treat 0x1A as EOF. */
++    _setmode(_fileno(stdin),_O_BINARY);_setmode(_fileno(stdout),_O_BINARY);
++#endif
+     if(argc!=10){fprintf(stderr,"Usage: %s --worker MODULE CPU|Vulkan DEVICE DESCRIPTION|- BACKBONE.gguf BRANCH.gguf MHR.gguf THREADS " INFERENCE_USAGE "\n",argv[0]);return 2;}
+     uint32_t device,threads;
+     if(!number(argv[4],&device) || !number(argv[9],&threads) || !threads || threads>256 ||
+diff --git a/include/sam3d.h b/include/sam3d.h
+index a8564dc..b26231b 100644
+--- a/include/sam3d.h
++++ b/include/sam3d.h
+@@ -3,7 +3,11 @@
+ 
+ #include <stdint.h>
+ 
+-#if defined(_WIN32)
++#if defined(_WIN32) && defined(__MINGW32__)
++/* MinGW exports and auto-imports every DLL symbol when no dllexport is used;
++   the internal static libraries call the API from inside the DLL. */
++# define S3D_API
++#elif defined(_WIN32)
+ # if defined(SAM3D_BUILDING_LIBRARY)
+ #  define S3D_API __declspec(dllexport)
+ # else
+diff --git a/src/objects_runtime/session.cpp b/src/objects_runtime/session.cpp
+index ef466a5..bf9bf9e 100644
+--- a/src/objects_runtime/session.cpp
++++ b/src/objects_runtime/session.cpp
+@@ -1062,7 +1062,11 @@ int cmd_e2e(const CliOptions& options, const std::string& cond_dir,
+     // SKIP_COND=2: only the fuser graph (dino/pp tokens from the dbg dumps)
+     if (flow_stage_env || ss_stage || slat_stage) {
+         // Isolated flow stages consume tokens written by the cond process.
++#ifdef _WIN32
++        _putenv_s("SAM3D_E2E_SKIP_COND", "1");
++#else
+         setenv("SAM3D_E2E_SKIP_COND", "1", 1);
++#endif
+     }
+     const int skip_cond = getenv("SAM3D_E2E_SKIP_COND")
+                               ? atoi(getenv("SAM3D_E2E_SKIP_COND")) : 0;
