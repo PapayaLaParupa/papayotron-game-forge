@@ -49,6 +49,6 @@ Cada projeto tem `design/LESSONS.md`, uma memória curta do que deu errado.
 
 - **Quando escrever:** sempre que algo falhar de forma relevante (bug que voltou, abordagem que não funcionou, asset reprovado, correção do usuário, nota abaixo de 8, suposição que se mostrou errada).
 - **Formato:** uma entrada por lição: o que aconteceu, a causa real e a regra para não repetir. Ex.: "Câmera atravessava paredes porque o raycast ignorava a layer 3 → sempre incluir todas as layers de colisão do cenário no raycast da câmera."
-- **Quando ler:** no início de cada sessão e antes de cada etapa (passo 3 do checklist do SKILL.md). Antes de tentar de novo algo que falhou, confira se a nova tentativa é materialmente diferente.
+- **Quando ler:** no início de cada sessão e antes de cada etapa ("Onde a ordem importa" no SKILL.md). Antes de tentar de novo algo que falhou, confira se a nova tentativa é materialmente diferente.
 - **Correções do usuário valem mais:** quando o usuário corrigir algo, a lição entra na hora e passa a valer para o resto do projeto.
 - Mantenha o arquivo curto: junte lições parecidas e apague as que deixaram de valer. Lições que se repetem em vários projetos devem ser sugeridas ao usuário como melhoria deste protocolo.

@@ -47,13 +47,13 @@ Descrição curta.
 ```
 
 ## Imagens no chat do app
-O chat do Papayotron mostra imagens. Use isso nos checkpoints com prints que o game-protocol pede, para o usuário acompanhar sem esperar o relatório.
+O chat do Papayotron mostra imagens. Use isso nos prints de acompanhamento que o game-protocol pede, para o usuário acompanhar sem esperar o relatório. Não há SendUserFile nas sessões do app: imagens vão no chat com `![]()` e outros arquivos, pelo caminho.
 - Para mostrar uma imagem, escreva na resposta `![legenda curta](caminho)`, com caminho relativo à pasta do projeto ou absoluto. Vários prints seguidos aparecem lado a lado.
 - Toda imagem que você ou um subagente abrir com Read também aparece no chat. Quando um subagente gerar prints, abra os principais (ou cite-os com `![]()`) para o usuário vê-los.
 - O usuário pode colar ou anexar imagens na conversa. Elas chegam junto da mensagem e ficam salvas em `.papayotron/anexos/`; se forem úteis depois (relatório, Intel, cartão), copie para a pasta certa.
 
 ## Galeria (prints por rodada): `.papayotron/galeria/R<nn>/`
-- Salve os prints de checkpoint direto em `.papayotron/galeria/R<nn>/` (ex.: `R07/combate-antes.png`, `R07/combate-depois.png`), com nomes que digam o que mostram. Antes × depois: prefixos `antes-` e `depois-`.
+- Os prints de acompanhamento podem ficar onde o protocolo manda (`evolution/process/round-NN/checkpoints/`) ou direto em `.papayotron/galeria/R<nn>/`, com nomes que digam o que mostram. Antes × depois: prefixos `antes-` e `depois-`.
 - Mostre os principais no chat com `![legenda](caminho)`: o app copia para a galeria da rodada os que estiverem em outra pasta.
 - A galeria é do app e fica separada da Intel e do Lorebook; o relatório da sessão pode referenciar os prints de lá.
 

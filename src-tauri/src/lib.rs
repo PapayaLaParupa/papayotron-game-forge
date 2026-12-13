@@ -2075,6 +2075,8 @@ mod tests {
         assert!(desc.starts_with("description: Versão do Papayotron") && desc.contains("Protocolo de qualidade"), "{desc}");
         assert!(!super::GP_PREFIXO.contains(": "), "prefixo não pode ter ': ' (YAML sem aspas)");
         assert!(k.contains("## Versão Papayotron") && k.find("# Game Protocol").unwrap() < k.find("## Versão Papayotron").unwrap());
+        // protocolo novo (objetivo e critérios de pronto), com a versão do app antes da primeira seção
+        assert!(k.contains("A rodada está pronta quando") && k.find("## Versão Papayotron").unwrap() < k.find("## Objetivo da rodada").unwrap());
         let i = t.find("# Game Protocol").unwrap(); let j = t.find("## Versão Papayotron").unwrap(); let k = t.find("Texto.").unwrap();
         assert!(i < j && j < k, "seção logo depois do título");
     }

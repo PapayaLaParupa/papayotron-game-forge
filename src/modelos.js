@@ -7,29 +7,29 @@ import { app, saveSettings } from './main.js';
 
 export const MODOS = ['Complexidade', 'Polimento', 'Expansão'];
 export const NIVEIS = ['Normal', 'Médio', 'Alto', 'Máximo', 'Máximo+', 'Máximo++', 'Máximo+++', 'Legendary', 'Master', 'Master+', 'Studio'];
-// Padrão do game-protocol (tabela "Níveis e graus"): quem dirige, executa e revisa em cada nível.
+// Padrão do game-protocol (tabela "Níveis e graus"): direção, execução (teto) e revisão final em cada nível.
 const PADRAO = {
   'Normal': ['Sonnet', 'Sonnet', 'revisor (Sonnet), nota ≥ 8'],
   'Médio': ['Opus (2 ou 3 auditorias)', 'Sonnet', 'Opus'],
   'Alto': ['Opus', 'Sonnet; Opus nas animações e bloqueios', 'Opus'],
-  'Máximo': ['Opus', 'Opus', 'Opus, passe separado'],
-  'Máximo+': ['Opus (esforço xhigh)', 'Opus (esforço xhigh)', 'Opus, passe separado'],
-  'Máximo++': ['Opus (esforço max)', 'Opus (esforço max)', 'Opus, passe separado'],
+  'Máximo': ['Opus xhigh (não executa)', 'Opus', 'Opus xhigh'],
+  'Máximo+': ['Opus max (não executa)', 'Opus', 'Opus max'],
+  'Máximo++': ['Fable 5.2 medium (não executa)', 'Opus', 'Fable 5.2 medium'],
   'Máximo+++': ['Opus', 'vários Opus em paralelo (ultracode)', 'Opus, passe separado'],
   'Legendary': ['Fable 5.2', 'Fable 5.2', 'Fable 5.2, passe separado'],
-  'Master': ['Fable 5.2 (não executa)', 'Opus', 'Fable 5.2'],
+  'Master': ['Fable 5.2', 'Opus', 'Fable 5.2'],
   'Master+': ['Fable 5.2', 'Opus; Fable no que pede olho', 'Fable 5.2'],
-  'Studio': ['Fable 5.2 (não executa)', 'vários Opus (ultracode)', 'Fable 5.2'],
+  'Studio': ['Fable 5.2', 'vários Opus (ultracode)', 'Fable 5.2'],
 };
 // [chave, nome, descrição, padrão(nível) → texto]
 export const PAPEIS = [
-  ['orquestrador', 'Orquestrador (sessão principal)', 'Conversa com você, divide o trabalho em packets, chama os outros papéis e aprova cada etapa. Em Claude, ChatGPT (Codex) ou Antigravity, o app abre a sessão da rodada nessa IA e nesse modelo (é ela quem fala no chat); em OpenCode, a sessão consulta esse modelo em cada decisão.', () => 'o modelo escolhido no chat do projeto'],
-  ['diretor', 'Diretor (quem dirige)', 'Moodboard, discussão criativa, MASTER_BRIEF e packets, avaliação dos checkpoints e nota final (passos 4 a 6, plano do 8 e 10).', (n) => PADRAO[n][0]],
-  ['executor', 'Executor (quem executa)', 'Implementa sistemas, cenas e assets (passos 8 e 9).', (n) => PADRAO[n][1]],
-  ['revisor', 'Revisor (quem revisa)', 'Avaliação com evidência e nota (passo 10).', (n) => PADRAO[n][2]],
-  ['mecanico', 'Executor de tarefas mecânicas', 'Importar e exportar, testes headless, capturas, pranchas, conversões e relatório.', () => 'o executor do nível'],
-  ['debate', 'Parceiro de debate', 'Contesta o diretor na discussão criativa (Master, Master+ e Studio).', () => 'o executor (Opus)'],
-  ['extra', 'Força extra', 'Até 2 agentes a mais quando uma frente atrasa ou trava.', () => 'o executor do nível'],
+  ['orquestrador', 'Orquestrador (sessão principal)', 'Conversa com você, decide o caminho da rodada, divide o trabalho quando ajuda e chama os outros papéis. Em Claude, ChatGPT (Codex) ou Antigravity, o app abre a sessão da rodada nessa IA e nesse modelo (é ela quem fala no chat); em OpenCode, a sessão consulta esse modelo nas decisões.', () => 'o modelo escolhido no chat do projeto'],
+  ['diretor', 'Direção', 'Curadoria do moodboard, decisões criativas, MASTER_BRIEF e packets, avaliação quando o rumo pode estar errado e revisão final nos níveis com diretor. Só lê, avalia e escreve direção.', (n) => PADRAO[n][0]],
+  ['executor', 'Execução (teto)', 'Implementa sistemas, cenas e assets. O nível define o teto; o trabalho é dividido em subagentes quando isso ajuda.', (n) => PADRAO[n][1]],
+  ['revisor', 'Revisão final', 'Revisa o trabalho pronto com evidência e nota, no formato Problema · Por que importa · Como corrigir · Como verificar. Nunca é quem implementou.', (n) => PADRAO[n][2]],
+  ['mecanico', 'Tarefas mecânicas', 'Importar e exportar, integração, testes headless, capturas, pranchas, props em lote, conversões, PDF e relatório (o degrau Sonnet do Econômico).', () => 'o executor do nível; Sonnet no Econômico'],
+  ['debate', 'Parceiro de debate', 'Contesta a direção quando há questão de design em aberto (1 a 3 rodadas); a direção decide.', () => 'o executor; Gemini Neon com o Antigravity (Máximo a Máximo++)'],
+  ['extra', 'Força extra', 'Até 2 agentes a mais quando uma frente atrasa, trava depois de 2 tentativas ou não cabe no tempo.', () => 'Gemini Neon high com o Antigravity; senão, o executor'],
 ];
 export const CLIS = [['', 'Padrão do nível'], ['claude', 'Claude'], ['agy', 'Antigravity (Gemini)'], ['codex', 'ChatGPT (Codex)'], ['opencode', 'OpenCode']];
 const CLAUDE = [['claude-opus-5-5', 'Opus 5.5'], ['claude-fable-5-2', 'Fable 5.2'], ['claude-sonnet-5-5', 'Sonnet 5.5'], ['claude-haiku-5-5', 'Haiku 5.5']];
@@ -186,8 +186,9 @@ export function modelosRodada(modo, nivel, motorAtual = 'claude') {
   });
   const ex = extras.map((x) => `- **${x.nome}** (papel próprio): ${nomeCli(x.cli)} \`${x.modelo}\`. Quando usar: ${x.quando || '—'}\n  Como chamar: ${como(x)}.`);
   const doc = [`## Modelos por papel nesta rodada (${modo} ${nivel}) — configurados pelo usuário`,
-    `Siga a seção "Versão Papayotron" do game-protocol-papayotron. O fluxo, a cadência, os gates e a regra de parada continuam os do nível ${nivel}; só muda quem faz os papéis listados aqui. Papel ausente segue a tabela do nível normalmente.`,
-    'Depois de rodar pela ponte, espere com `node "$PAPAYOTRON_AGENTES" aguardar <id>` (ou siga trabalhando e confira depois) e leia o relatório. Revisões e decisões de diretor/revisor/debate usam `--so-leitura`; execução usa `--escopo` com os arquivos do packet.', '',
+    `Siga a seção "Versão Papayotron" do game-protocol-papayotron. Objetivo, critérios de pronto, regras de limite e escalonamento continuam os do nível ${nivel}; só muda quem faz os papéis listados aqui. Papel ausente segue a tabela do nível.`,
+    'O usuário escolheu estes modelos: quando o trabalho chegar num desses papéis, use o modelo indicado em vez de fazer você mesmo.',
+    'Depois de rodar pela ponte, espere com `node "$PAPAYOTRON_AGENTES" aguardar <id>` (ou siga trabalhando e confira depois) e leia o relatório. Direção, revisão final e debate usam `--so-leitura` e respondem no formato da revisão (Problema, Por que importa, Como corrigir, Como verificar); execução usa `--escopo` com os arquivos da parte dele.', '',
     ...linhas, ...ex].join('\n') + '\n';
   return { doc, orq };
 }

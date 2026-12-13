@@ -31,7 +31,7 @@ Objetivo: boa parte do julgamento do Opus com poucos ciclos dele. Opus pensa mai
 Objetivo: investir muito mais raciocínio, revisão e Opus para elevar a qualidade final. Qualidade pesa mais que economia.
 
 - Opus participa desde a direção, joga o projeto, avalia game feel e câmera, faz revisão adversarial e comparação com referências, e aprova os gates.
-- Ciclo típico: Opus dirige → Sonnet constrói a vertical slice → Opus joga e julga → Sonnet corrige → Opus desafia → Sonnet melhora → Opus aprova.
+- Ciclo típico: Opus dirige → Sonnet constrói a vertical slice e se autorrevisa → Opus joga e julga o resultado → Sonnet corrige as falhas apontadas → Opus aprova.
 - **Animações:** Opus (via `opus-builder`) cria, coreografa, ajusta e polimenta as animações desde o primeiro passe. Não espera falhas de Sonnet. Sonnet pode preparar arquivos, importar, exportar, integrar e rodar verificações técnicas.
 - Gates: use `references/quality-gates.md`, seção "Gate final".
 - Mesmo em Alto, evite Opus em trabalho puramente mecânico.

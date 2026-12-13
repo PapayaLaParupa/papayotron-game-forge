@@ -30,24 +30,24 @@ Objetivo: a mesma estrutura do **Alto**, com os papéis promovidos. **Fable 5.2 
 - **Fable indisponível** (plano, acesso ou erro): avise em uma linha e pergunte se segue em Máximo. Não substitua Fable por Opus em silêncio.
 - **Custo:** Fable é do tier Mythos e o mais caro. Antes de começar, avise em uma linha que o Master consome bem mais do plano. Use Fable para pensar, decidir e julgar; nunca para trabalho mecânico.
 
-### 1. Discussão criativa interna (obrigatória, antes de qualquer execução)
+### 1. Discussão criativa interna (antes da execução)
 
 Antes da discussão, o Opus coleta as imagens do moodboard e a pesquisa; o Fable faz a curadoria (escolhe, descarta, escreve as regras visuais do `REFS.md`). Depois, Fable e Opus discutem os aspectos criativos do que vai ser feito:
 
 1. **Fable abre** com a proposta: fantasia do jogador, pilares (3 a 5), identidade visual e sonora (amarrada ao moodboard), momentos-assinatura, core loop, referências, arquitetura do projeto, o que cortar e os riscos. Em Polimento e Expansão, Fable parte do estado real do jogo (Opus roda e captura antes) e diz o que trai ou falta à identidade atual.
-2. **Opus responde** como executor: o que é viável e quanto custa, riscos técnicos, contrapropostas e ideias próprias. Opus deve discordar quando tiver motivo; concordância automática invalida a etapa.
+2. **Opus responde** como executor: o que é viável e quanto custa, riscos técnicos, contrapropostas e ideias próprias. Opus discorda quando tiver motivo; o valor da discussão está nisso. Se ele só concordar, Fable pede a objeção mais forte antes de decidir.
 3. **Fable réplica e decide.** 2 ou 3 rodadas no total. Decisões criativas e de arquitetura são de Fable; viabilidade técnica é de Opus. Impasse real que mude o jogo vai para o usuário, em uma pergunta.
 4. **Saída:** Fable consolida em `design/MASTER_BRIEF.md`: pilares, direção criativa, decisões tomadas (com o porquê), ideias descartadas, arquitetura, metas de qualidade por sistema crítico e os primeiros execution packets.
 5. **Mostre ao usuário** um resumo curto do brief (pilares, 3 a 5 decisões principais, primeiros packets) junto com a montagem do moodboard, e siga. Se ele estiver presente e algo for irreversível ou caro, espere o ok.
 
 ### 2. Execução
 
-Ciclo do Alto com os papéis trocados: Fable dirige → Opus constrói a vertical slice → Fable avalia → Opus corrige → Fable desafia → Opus melhora → Fable aprova.
+Ciclo: Fable dirige → Opus constrói a vertical slice e se autorrevisa → Fable avalia o resultado com evidência → Opus corrige as falhas apontadas → Fable aprova. Fable entra no meio só quando o rumo pode estar errado.
 
 - Fable entrega o trabalho em **execution packets** (problema, causa, impacto, resultado desejado, instrução, critério de aprovação), focados nas 3 a 7 mudanças de maior impacto.
 - Opus executa tudo: pesquisa, coleta de referências, código, assets, sons (`references/sons.md`), Blender, animações, testes, capturas, pranchas de comparação, correções. Faz autorrevisão (implementar → rodar → observar → comparar com o moodboard → corrigir) antes de devolver a Fable.
 - Opus pode propor mudanças de direção durante a execução, mas não muda pilar nem arquitetura sem passar por Fable.
-- Fable recebe evidência real a cada checkpoint: capturas dos pontos fixos, pranchas lado a lado com o moodboard, logs, resultado dos testes headless e o que mudou. Nada de aprovar por descrição.
+- Quando Fable avalia (mudança de rumo e revisão final), recebe evidência real: capturas dos pontos fixos, pranchas lado a lado com o moodboard, logs, resultado dos testes headless e o que mudou. Nada de aprovar por descrição.
 - Mantenha o brief vivo: decisão nova de Fable vai para `design/MASTER_BRIEF.md`. Erro relevante vai para `design/LESSONS.md`.
 
 ### 3. Revisão final de Fable
@@ -107,7 +107,7 @@ Mostre ao usuário o resumo do brief com as frentes e o moodboard antes de dispa
 - Workers não mudam pilares, arquitetura nem contratos. Se um worker precisar quebrar um contrato, ele para e o pedido sobe para Fable, que decide.
 - Cada frente faz autorrevisão (implementar → rodar → observar → comparar com o moodboard → corrigir). Consenso entre workers não aprova nada.
 - **Checkpoints de integração:** depois de cada leva integrada, o Opus principal roda o build completo de forma headless, captura os pontos fixos, monta as pranchas com o moodboard e leva a evidência ao Fable. Fable avalia **cada frente** e, principalmente, **o conjunto**: se tudo parece o mesmo jogo, se as frentes conversam, se algum contrato foi quebrado. Fable devolve novos packets por frente.
-- Ciclo: Fable dirige → workers constroem → Opus integra → Fable avalia o conjunto → workers corrigem → Fable desafia → workers melhoram → Fable aprova.
+- Ciclo: Fable dirige → workers constroem e se autorrevisam → Opus integra → Fable avalia o conjunto ao fim de cada leva → workers corrigem as falhas apontadas → Fable aprova.
 
 ### 3. Revisão final de Fable
 

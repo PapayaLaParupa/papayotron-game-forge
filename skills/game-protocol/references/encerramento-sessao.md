@@ -33,7 +33,7 @@ Apague, dentro da pasta do projeto, **apenas o que você mesmo criou** ou que é
 - **Backups antigos:** qualquer backup anterior ao novo.
 - **Prints de evolução:** mantenha `round-00` (o "antes") e o round mais recente, além de `LOG.md`, `ANCHORS.md` e `index.html`; remova os rounds intermediários (o `LOG.md` guarda o histórico em texto). Capturas de processo (`evolution/process/round-NN/`) de rodadas cujo PDF já existe e foi conferido também podem sair.
 
-A pasta `reports/` (PDFs, HTMLs e `INDEX.md` das rodadas), o moodboard em uso (`design/refs/`), as imagens e o `ZONE.md` usados de cada zona (`design/zones/`), o `MASTER_BRIEF.md`, o `LESSONS.md`, o `ASSET_PASS.md`, o `PROTOCOL_LOG.md` e o bloco "Game protocol" do `CLAUDE.md` nunca são apagados na limpeza. O script de varredura do passe de assets também fica (é reutilizado a cada rodada).
+A pasta `reports/` (PDFs, HTMLs e `INDEX.md` das rodadas), o moodboard em uso (`design/refs/`), as imagens e o `ZONE.md` usados de cada zona (`design/zones/`), o `MASTER_BRIEF.md`, o `LESSONS.md`, o `ASSET_PASS.md`, o `PROBLEMAS.md`, o `FERRAMENTAS.md`, o `PROTOCOL_LOG.md` de projetos antigos e o bloco "Game protocol" do `CLAUDE.md` nunca são apagados na limpeza. O script de varredura do passe de assets também fica (é reutilizado a cada rodada).
 
 ## Limites de segurança (nunca viole)
 

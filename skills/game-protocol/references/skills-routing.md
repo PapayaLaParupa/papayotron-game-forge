@@ -1,6 +1,6 @@
 # Roteamento de skills
 
-A tabela de gatilhos do SKILL.md (passo 7) cobre os casos comuns. Aqui ficam os detalhes.
+A tabela "Gatilhos de skills" do SKILL.md cobre os casos comuns. Aqui ficam os detalhes.
 
 ## Como usar uma skill (vale para todas)
 

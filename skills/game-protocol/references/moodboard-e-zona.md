@@ -1,6 +1,6 @@
 # Moodboard e conceito de zona
 
-Passos 4 e 6 do checklist do SKILL.md.
+Detalhe de "Onde a ordem importa" no SKILL.md (moodboard e conceito de zona).
 
 ## Moodboard e referências visuais
 

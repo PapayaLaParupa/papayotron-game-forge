@@ -32,7 +32,12 @@ async function moodboard(project) {
     for (const e of await call('list_dir', { path: join(project, 'lore', 'moodboard'), recursive: true }) || [])
       if (!e.is_dir && IMG.test(e.name)) out.push(e.path);
   } catch { }
-  return out.slice(0, 3);
+  // Moodboard do game-protocol (design/refs), quando o projeto usa.
+  try {
+    for (const e of await call('list_dir', { path: join(project, 'design', 'refs'), recursive: true }) || [])
+      if (!e.is_dir && IMG.test(e.name)) out.push(e.path);
+  } catch { }
+  return out.slice(0, 4);
 }
 const ler = async (p, max) => { try { return (await call('read_text', { path: p })).slice(0, max); } catch { return ''; } };
 
@@ -42,14 +47,19 @@ export async function criticar(project, imgs, ctx = {}) {
   const meta = JSON.parse(await ler(P(project, 'projeto.json'), 20000) || '{}');
   const spec = await ler(P(project, 'spec.md'), 2500);
   const mood = await moodboard(project);
+  const licoes = await ler(join(project, 'design', 'LESSONS.md'), 2000);
+  const brief = await ler(join(project, 'design', 'MASTER_BRIEF.md'), 2000);
   const prompt = [
     `Você é o diretor de arte e QA visual do jogo "${meta.titulo || basename(project)}". ${meta.descricao || ''}`,
     spec ? `Especificação (trecho):\n${spec}` : '',
     mood.length ? `Referências do moodboard (o visual que o jogo quer alcançar):\n${mood.map(m => '- ' + m).join('\n')}` : 'Não há moodboard; julgue pela especificação e pelo bom senso de um jogo profissional.',
-    `Prints novos da rodada ${ctx.rodada || '?'} (abra e olhe cada um):\n${imgs.map(m => '- ' + m).join('\n')}`,
-    'Aponte só problemas VISÍVEIS nos prints que valem uma tarefa: direção de arte fora do moodboard, iluminação chapada, leitura ruim do jogador/inimigos/caminho, escala errada, objetos atravessando (clipping), mãos/armas segurando errado, cara de "primitivas" (Roblox), UI ilegível ou cortada, textura esticada, chão ou céu vazio. Não invente o que não dá para ver.',
-    'Responda em português. Primeiro um parágrafo curto com a avaliação geral. Depois, entre <json> e </json>, uma lista JSON (no máximo 5 itens, vazia se estiver tudo bem) no formato:',
-    '[{"titulo":"até 60 caracteres","prioridade":"P1|P2|P3","problema":"o que está errado e onde no print","sugestao":"o que fazer","imagem":"caminho do print"}]',
+    brief ? `Brief de direção (trecho de design/MASTER_BRIEF.md):\n${brief}` : '',
+    licoes ? `Lições do projeto (design/LESSONS.md, trecho):\n${licoes}` : '',
+    `Prints de acompanhamento da rodada ${ctx.rodada || '?'} (abra e olhe cada um):\n${imgs.map(m => '- ' + m).join('\n')}`,
+    'Estes prints servem para acompanhar a rodada, não para aprovar. Aponte só o que mostra que o trabalho SAIU DO RUMO (fora do moodboard, do brief ou das lições) ou um problema VISÍVEL sério: iluminação chapada, leitura ruim do jogador/inimigos/caminho, escala errada, objetos atravessando (clipping), mãos/armas segurando errado, cara de "primitivas", UI ilegível ou cortada, textura esticada, chão ou céu vazio, legendas flutuantes. No rumo e sem problema sério, devolva a lista vazia. Não invente o que não dá para ver.',
+    'Cada item no formato de revisão do game-protocol: o problema com a evidência (onde no print), por que importa (qual referência do moodboard, pilar ou lição ele fere), como corrigir (onde mexer, técnica e valores de partida concretos) e como verificar (o enquadramento ou a medida que prova que ficou certo).',
+    'Responda em português. Primeiro um parágrafo curto com a avaliação geral. Depois, entre <json> e </json>, uma lista JSON (no máximo 5 itens, vazia se estiver no rumo) no formato:',
+    '[{"titulo":"até 60 caracteres","prioridade":"P1|P2|P3","problema":"o que está errado e onde no print","porque":"por que importa","sugestao":"como corrigir, com valores de partida","verificar":"como verificar","imagem":"caminho do print"}]',
   ].filter(Boolean).join('\n\n');
   const qfile = P(project, `critica\\pergunta-${Date.now()}.md`);
   await call('write_text', { path: qfile, content: prompt });
@@ -66,7 +76,7 @@ export async function criticar(project, imgs, ctx = {}) {
   const geral = texto.replace(/<json>[\s\S]*?<\/json>/i, '').trim();
   const stamp = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14);
   const rel = (x) => String(x || '').replace(project + '\\', '').replace(/\\/g, '/');
-  await call('write_text', { path: P(project, `critica\\${stamp}.md`), content: `# Crítica ${stamp} · R${ctx.rodada || '?'} · ${modelo}\n\n${geral}\n\n${imgs.map(i => `![](${rel(i)})`).join('\n')}\n\n` + itens.map(i => `- **${i.prioridade || 'P2'} ${i.titulo}**: ${i.problema} → ${i.sugestao}`).join('\n') + '\n' });
+  await call('write_text', { path: P(project, `critica\\${stamp}.md`), content: `# Crítica ${stamp} · R${ctx.rodada || '?'} · ${modelo}\n\n${geral}\n\n${imgs.map(i => `![](${rel(i)})`).join('\n')}\n\n` + itens.map(i => `- **${i.prioridade || 'P2'} ${i.titulo}**: ${i.problema}${i.porque ? ` (${i.porque})` : ''} → ${i.sugestao}${i.verificar ? ` · verificar: ${i.verificar}` : ''}`).join('\n') + '\n' });
   let n = 0;
   for (const [k, it] of (Array.isArray(itens) ? itens : []).slice(0, 5).entries()) {
     if (!it?.titulo) continue;
@@ -74,7 +84,7 @@ export async function criticar(project, imgs, ctx = {}) {
     const img = rel(it.imagem && imgs.find(x => x.endsWith(basename(it.imagem))) || imgs[0]);
     const fm = ['---', `titulo: ${JSON.stringify('Visual: ' + String(it.titulo).slice(0, 60))}`, `prioridade: ${pr}`, 'status: proxima', 'autor: ia', 'tipo: critica',
       ctx.rodada ? `rodada: ${ctx.rodada}` : null, `print: ${img}`, `critico: ${modelo}`, '---'].filter(Boolean).join('\n');
-    await call('write_text', { path: join(project, 'kanban', `critica-${stamp}-${k + 1}.md`), content: `${fm}\n${it.problema || ''}\n\n**Sugestão:** ${it.sugestao || ''}\n` });
+    await call('write_text', { path: join(project, 'kanban', `critica-${stamp}-${k + 1}.md`), content: `${fm}\n**Problema:** ${it.problema || ''}\n\n**Por que importa:** ${it.porque || '—'}\n\n**Como corrigir:** ${it.sugestao || ''}\n\n**Como verificar:** ${it.verificar || '—'}\n` });
     n++;
   }
   ctx.onCartoes?.(n, geral.split('\n')[0].slice(0, 240), itens);
