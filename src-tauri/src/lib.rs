@@ -92,6 +92,18 @@ struct Settings {
     ferramentas: Vec<String>,
     #[serde(default)]
     ferramentas_proprias: Value,
+    /// Preferências de uso por ferramenta ({id: texto}); ausente = o padrão do app.
+    #[serde(default)]
+    ferramentas_pref: Value,
+    /// Agentes por IA: {claude|agy|codex|opencode: {min, max}} (max = ao mesmo tempo; vazio = padrão; 0 = sem limite).
+    #[serde(default)]
+    limites_agentes: Value,
+    /// Reserva de uso por IA: {cli: {cinco, semana}} = % em que para de usar aquela conta.
+    #[serde(default)]
+    limites_uso: Value,
+    /// IA principal do chat: "" ou "claude", "codex", "agy".
+    #[serde(default)]
+    chat_engine: String,
     /// Assistente da primeira abertura já foi concluído.
     #[serde(default)]
     onboarding_ok: bool,
@@ -156,6 +168,10 @@ impl Default for Settings {
             media_dir: default_media_dir(),
             ferramentas: vec![],
             ferramentas_proprias: Value::Null,
+            ferramentas_pref: Value::Null,
+            limites_agentes: Value::Null,
+            limites_uso: Value::Null,
+            chat_engine: String::new(),
             onboarding_ok: false,
             modelos: Value::Null,
         }
@@ -462,6 +478,12 @@ fn import_prompt() -> String {
 // ---------------------------------------------------------------- sessão do Claude
 
 static GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+/// session_id atual de cada projeto (para zerar os agentes contados quando a sessão é encerrada à força).
+static SESS_IDS: std::sync::LazyLock<Mutex<HashMap<String, String>>> = std::sync::LazyLock::new(|| Mutex::new(HashMap::new()));
+fn limpar_agentes_contados(session_id: &str) {
+    let id: String = session_id.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_').collect();
+    if !id.is_empty() { let _ = fs::remove_file(app_dir().join("agentes").join("claude-ativos").join(format!("{id}.json"))); }
+}
 
 struct Session {
     child: Child,
@@ -494,8 +516,15 @@ fn claude_start(
     model: String,
     effort: Option<String>,
     resume: Option<String>,
+    engine: Option<String>,
 ) -> Result<u64, String> {
     claude_stop(sessions.clone(), project.clone());
+    // IA principal: "codex" ou "agy" rodam pela chat-ponte.cjs, que fala o mesmo stream-json do claude.
+    let engine = engine.unwrap_or_default();
+    let ponte = matches!(engine.as_str(), "codex" | "agy");
+    let (m0, e0, r0) = (model.clone(), effort.clone().unwrap_or_default(), resume.clone().unwrap_or_default());
+    // A sessão anterior foi encerrada à força (sem SubagentStop): zera os agentes que ela deixou contando.
+    if !r0.is_empty() { limpar_agentes_contados(&r0); }
     let gen = GEN.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     let mut args: Vec<String> = vec![
         "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
@@ -540,6 +569,7 @@ fn claude_start(
             if !t.trim().is_empty() { contract.push_str("\n\n"); contract.push_str(&t); }
         }
     }
+    contract.push_str(&limites_texto(&get_settings()));
     // Skills que o usuário marcou ao iniciar a rodada: ficam no prompt de sistema (sobrevivem à compactação).
     if let Ok(t) = fs::read_to_string(Path::new(&project).join(".papayotron").join("skills-rodada.md")) {
         if !t.trim().is_empty() {
@@ -565,8 +595,25 @@ fn claude_start(
         args.push(contract);
     }
 
-    let mut cmd = Command::new("claude");
-    cmd.args(&args)
+    // Limite de agentes Claude ao mesmo tempo e reserva de uso: hooks que negam o Agent acima do máximo.
+    if let Ok(f) = limite_settings() {
+        args.push("--settings".into());
+        args.push(f.to_string_lossy().to_string());
+    }
+    let mut cmd = if ponte {
+        let script = app_dir().join("chat-ponte.cjs");
+        if fs::read_to_string(&script).map(|t| t != CHAT_PONTE).unwrap_or(true) { fs::write(&script, CHAT_PONTE).map_err(|e| e.to_string())?; }
+        let mut c = Command::new("node");
+        c.arg(&script).args(["--cli", &engine, "--modelo", &m0, "--prompt", &pfile.to_string_lossy()]);
+        if !e0.is_empty() { c.args(["--esforco", &e0]); }
+        if !r0.is_empty() { c.args(["--retomar", &r0]); }
+        c
+    } else {
+        let mut c = Command::new("claude");
+        c.args(&args);
+        c
+    };
+    cmd
         .current_dir(&project)
         .env("PAPAYOTRON", "1")
         .stdin(Stdio::piped())
@@ -606,7 +653,7 @@ fn claude_start(
         cmd.env("CLAUDE_CODE_AUTO_COMPACT_WINDOW", compact_tokens(&win));
     }
     hide(&mut cmd);
-    let mut child = cmd.spawn().map_err(|e| format!("Não consegui abrir o claude: {e}"))?;
+    let mut child = cmd.spawn().map_err(|e| format!("Não consegui abrir {}: {e}", if ponte { "a ponte da IA principal (node)" } else { "o claude" }))?;
     let stdin = child.stdin.take().unwrap();
     let stdout = child.stdout.take().unwrap();
     let stderr = child.stderr.take().unwrap();
@@ -614,6 +661,11 @@ fn claude_start(
     let (a1, p1) = (app.clone(), project.clone());
     std::thread::spawn(move || {
         for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+            if line.starts_with("{\"type\":\"system\"") && line.contains("\"init\"") {
+                if let Some(id) = serde_json::from_str::<Value>(&line).ok().and_then(|v| v["session_id"].as_str().map(String::from)) {
+                    SESS_IDS.lock().unwrap().insert(p1.clone(), id);
+                }
+            }
             let _ = a1.emit("claude-line", json!({ "project": p1, "line": line, "gen": gen }));
         }
         let _ = a1.emit("claude-exit", json!({ "project": p1, "gen": gen }));
@@ -664,6 +716,7 @@ fn claude_interrupt(sessions: State<Sessions>, project: String) -> Result<(), St
 fn claude_stop(sessions: State<Sessions>, project: String) {
     if let Some(mut s) = sessions.0.lock().unwrap().remove(&project) {
         kill_tree(&mut s.child);
+        if let Some(id) = SESS_IDS.lock().unwrap().remove(&project) { limpar_agentes_contados(&id); }
     }
 }
 /// Mata o claude e tudo que ele abriu (MCPs, shells, subagentes).
@@ -1020,7 +1073,7 @@ fn keep_awake(on: bool) {
 // sempre igual ao normal), senão a cópia embutida na compilação (para quem recebe o app sem a skill).
 const GP_EXTRA: &str = include_str!("../../docs/game-protocol-papayotron.md");
 /// Kit de skills do app (pasta skills/ do repositório): caminho "skill/arquivo" e conteúdo.
-const KIT_FILES: [(&str, &str); 43] = [
+const KIT_FILES: [(&str, &str); 44] = [
     ("animacao-a-partir-de-video/SKILL.md", include_str!("../../skills/animacao-a-partir-de-video/SKILL.md")),
     ("assets-e-cenas-3d/SKILL.md", include_str!("../../skills/assets-e-cenas-3d/SKILL.md")),
     ("assets-e-cenas-3d/references/fachada-modular.md", include_str!("../../skills/assets-e-cenas-3d/references/fachada-modular.md")),
@@ -1060,6 +1113,7 @@ const KIT_FILES: [(&str, &str); 43] = [
     ("game-protocol/references/skills-routing.md", include_str!("../../skills/game-protocol/references/skills-routing.md")),
     ("game-protocol/references/sons.md", include_str!("../../skills/game-protocol/references/sons.md")),
     ("gerando-assets-de-jogo/SKILL.md", include_str!("../../skills/gerando-assets-de-jogo/SKILL.md")),
+    ("gerando-assets-papayotron/SKILL.md", include_str!("../../skills/gerando-assets-papayotron/SKILL.md")),
     ("novelai/SKILL.md", include_str!("../../skills/novelai/SKILL.md")),
     ("openrouter/SKILL.md", include_str!("../../skills/openrouter/SKILL.md")),
     ("revisoes-de-estudio/SKILL.md", include_str!("../../skills/revisoes-de-estudio/SKILL.md")),
@@ -1207,6 +1261,45 @@ async fn agentes(args: Vec<String>) -> Result<Value, String> {
         let last = text.lines().filter(|l| l.starts_with('{')).last().unwrap_or("");
         serde_json::from_str::<Value>(last).map_err(|_| format!("Agentes: {}", String::from_utf8_lossy(&out.stderr).chars().take(400).collect::<String>()))
     }).await.map_err(|e| e.to_string())?
+}
+
+const CHAT_PONTE: &str = include_str!("../../sidecar/chat-ponte.cjs");
+const LIMITE_SIDECAR: &str = include_str!("../../sidecar/limite-agentes.cjs");
+/// Arquivo de settings com os hooks do limite de agentes (passado ao claude com --settings).
+fn limite_settings() -> Result<PathBuf, String> {
+    let script = app_dir().join("limite-agentes.cjs");
+    if fs::read_to_string(&script).map(|t| t != LIMITE_SIDECAR).unwrap_or(true) { fs::write(&script, LIMITE_SIDECAR).map_err(|e| e.to_string())?; }
+    let sc = script.to_string_lossy().replace('\\', "/");
+    let hook = |op: &str| json!([{ "hooks": [{ "type": "command", "command": format!("node \"{sc}\" {op}"), "timeout": 15 }] }]);
+    let mut pre = hook("pre");
+    pre[0]["matcher"] = json!("Agent|Task");
+    let v = json!({ "hooks": { "PreToolUse": pre, "SubagentStart": hook("start"), "SubagentStop": hook("stop") } });
+    let f = app_dir().join("limite-settings.json");
+    fs::write(&f, serde_json::to_string_pretty(&v).unwrap()).map_err(|e| e.to_string())?;
+    Ok(f)
+}
+/// Texto dos limites por IA para o prompt de sistema (vale mais que as contagens do protocolo).
+fn limites_texto(s: &Settings) -> String {
+    let nomes = [("claude", "Claude (subagentes e ponte)", 4), ("agy", "Antigravity (ponte de agentes + delegações do Gemini)", 2), ("codex", "ChatGPT/Codex", 2), ("opencode", "OpenCode", 2)];
+    let mut linhas = vec![];
+    for (id, nome, padrao) in nomes {
+        let l = &s.limites_agentes[id];
+        let num = |v: &Value| -> Option<i64> { match v { Value::Number(n) => n.as_i64(), Value::String(t) if !t.trim().is_empty() => t.trim().parse().ok(), _ => None } };
+        let max = num(&l["max"]).unwrap_or(if id == "agy" { s.gemini_max.parse().unwrap_or(padrao) } else { padrao });
+        let min = num(&l["min"]).unwrap_or(0);
+        let u = &s.limites_uso[id];
+        let (cinco, semana) = (num(&u["cinco"]).unwrap_or(0), num(&u["semana"]).unwrap_or(0));
+        let mut t = format!("- **{nome}:** {}", if max > 0 { format!("no máximo {max} ao mesmo tempo") } else { "sem limite de quantidade".into() });
+        if min > 0 { t.push_str(&format!("; use pelo menos {min} quando a rodada tiver trabalho que dê para dividir")); }
+        if cinco > 0 || semana > 0 {
+            let mut r = vec![];
+            if cinco > 0 { r.push(format!("{cinco}% do limite de 5 h")); }
+            if semana > 0 { r.push(format!("{semana}% do semanal")); }
+            t.push_str(&format!("; reserva: pare de usar esta conta ao chegar em {}", r.join(" ou ")));
+        }
+        linhas.push(t);
+    }
+    format!("\n\n## Limites de agentes por IA (definidos pelo usuário no Papayotron)\nValem mais que as contagens de agentes do protocolo e das skills. Acima do máximo, o app recusa o subagente Claude e a ponte põe a tarefa na fila; com a reserva atingida, a ponte não roda. Não tente contornar: planeje as ondas de agentes dentro destes números. Para ver o uso de cada conta antes de delegar: `node \"$PAPAYOTRON_AGENTES\" uso`.\n{}\n", linhas.join("\n"))
 }
 
 // ---------------------------------------------------------------- NovelAI (imagem V5)

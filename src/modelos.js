@@ -23,7 +23,7 @@ const PADRAO = {
 };
 // [chave, nome, descrição, padrão(nível) → texto]
 export const PAPEIS = [
-  ['orquestrador', 'Orquestrador (sessão principal)', 'Conversa com você, divide o trabalho em packets, chama os outros papéis e aprova cada etapa. Com modelo Claude, o app abre a sessão da rodada nesse modelo; com outra CLI, a sessão consulta esse modelo em cada decisão.', () => 'o modelo escolhido no chat do projeto'],
+  ['orquestrador', 'Orquestrador (sessão principal)', 'Conversa com você, divide o trabalho em packets, chama os outros papéis e aprova cada etapa. Em Claude, ChatGPT (Codex) ou Antigravity, o app abre a sessão da rodada nessa IA e nesse modelo (é ela quem fala no chat); em OpenCode, a sessão consulta esse modelo em cada decisão.', () => 'o modelo escolhido no chat do projeto'],
   ['diretor', 'Diretor (quem dirige)', 'Moodboard, discussão criativa, MASTER_BRIEF e packets, avaliação dos checkpoints e nota final (passos 4 a 6, plano do 8 e 10).', (n) => PADRAO[n][0]],
   ['executor', 'Executor (quem executa)', 'Implementa sistemas, cenas e assets (passos 8 e 9).', (n) => PADRAO[n][1]],
   ['revisor', 'Revisor (quem revisa)', 'Avaliação com evidência e nota (passo 10).', (n) => PADRAO[n][2]],
@@ -53,7 +53,12 @@ async function carregarListas() {
   listas = { claude: CLAUDE, agy: [], codex: [], opencode: [] };
   try { const r = await call('gemini', { args: ['modelos'] }); listas.agy = (r.modelos || []).map((m) => [m.id, m.nome || m.id]); } catch { }
   try { const r = await call('agentes', { args: ['modelos', '--cli', 'opencode'] }); listas.opencode = (r.modelos || []).map((m) => [m, m]); } catch { }
-  try { const r = await call('agentes', { args: ['modelos', '--cli', 'codex'] }); listas.codex = (r.modelos || []).map((m) => [m, m]); } catch { }
+  try {
+    const r = await call('agentes', { args: ['modelos', '--cli', 'codex'] });
+    // Lista da sua conta (~/.codex/models_cache.json), com os esforços que cada modelo aceita.
+    listas.codex = r.detalhes?.length ? r.detalhes.map((m) => [m.id, m.nome]) : (r.modelos || []).map((m) => [m, m]);
+    listas.codexEsf = Object.fromEntries((r.detalhes || []).map((m) => [m.id, m.esforcos || []]));
+  } catch { }
   return listas;
 }
 
@@ -64,10 +69,12 @@ function linhaPapel(v, salvar, repaint, padrao) {
   if (cli) {
     const lista = (listas && listas[cli]) || [];
     const dl = 'dl-' + Math.random().toString(36).slice(2);
-    parts.push(h('input', { list: dl, value: v.modelo || '', placeholder: cli === 'opencode' ? 'provedor/modelo' : 'modelo', style: { width: '230px' }, onchange: (e) => { v.modelo = e.target.value.trim(); salvar(); repaint(); } }),
+    parts.push(h('input', { list: dl, value: v.modelo || '', placeholder: cli === 'opencode' ? 'provedor/modelo' : 'modelo', style: { width: '230px' }, onchange: (e) => { v.modelo = e.target.value.trim(); if (cli === 'codex') v.esforco = ''; salvar(); repaint(); } }),
       h('datalist', { id: dl }, lista.map(([id, nome]) => h('option', { value: id }, nome !== id ? nome : null))));
-    if (ESF[cli]) parts.push(select(ESF[cli], v.esforco || '', (x) => { v.esforco = x; salvar(); }));
-    if (cli === 'codex') parts.push(select([['', 'provedor do config'], ['chatgpt', 'login ChatGPT']], v.provedor || '', (x) => { v.provedor = x; salvar(); }));
+    const NOME_ESF = { low: 'baixo', medium: 'médio', high: 'alto', xhigh: 'muito alto', max: 'máximo', ultra: 'ultra', persistent: 'persistente' };
+    const esfCodex = cli === 'codex' && listas?.codexEsf?.[v.modelo]?.length ? [['', 'esforço padrão'], ...listas.codexEsf[v.modelo].map((e) => [e, NOME_ESF[e] || e])] : null;
+    if (esfCodex || ESF[cli]) parts.push(select(esfCodex || ESF[cli], v.esforco || '', (x) => { v.esforco = x; salvar(); }));
+    if (cli === 'codex') parts.push(select([['', 'conta do Codex'], ['chatgpt', 'forçar login ChatGPT']], v.provedor || '', (x) => { v.provedor = x; salvar(); }));
   } else if (padrao) parts.push(h('span.dim', { style: { fontSize: '12px' } }, 'protocolo: ' + padrao));
   return h('div.row', { style: { gap: '6px', flexWrap: 'wrap', alignItems: 'center' } }, ...parts);
 }
@@ -89,10 +96,40 @@ export function modelosView() {
       h('b', null, nomeCli(c)),
       // Claude: é o mesmo CLI e o mesmo login que o app já usa nas sessões (sem console, sem tela do Claude Code).
       c === 'claude' ? h('span.dim', { title: 'Os papéis em Claude rodam como subagentes da própria sessão do app, com a sua conta do Claude Code' }, r.claude ? 'o mesmo das sessões do app' : 'não encontrado (o app precisa do Claude Code instalado)')
-      : h('span.dim', null, r[c] ? 'instalado' : 'não instalado'),
+      : h('span.dim', null, !r[c] ? 'não instalado' : c === 'codex' && r.login ? (r.login.codex ? `conectado (${r.login.codex})` : r.login.codex === '' ? 'instalado, sem login' : 'instalado') : 'instalado'),
       c === 'claude' ? null : r[c] ?h('button.btn.small', { title: 'Abre um console para entrar na conta', onclick: () => call('run_in_console', { cwd: 'C:\\', command: LOGIN[c], title: 'Entrar: ' + nomeCli(c) }) }, 'Entrar')
-        : h('button.btn.small', { title: INST[c], onclick: () => call('run_in_console', { cwd: 'C:\\', command: INST[c], title: 'Instalar ' + nomeCli(c) }).then(() => toast('Instalando num console. Depois clique em Atualizar.')) }, 'Instalar'))),
+        : h('button.btn.small', { title: INST[c], onclick: () => call('run_in_console', { cwd: 'C:\\', command: INST[c], title: 'Instalar ' + nomeCli(c) }).then(() => toast('Instalando num console. Depois clique em Atualizar.')) }, 'Instalar'),
+      // Codex: modelo novo da conta pede CLI nova ("not supported when using Codex with a ChatGPT account").
+      c === 'codex' && r[c] ? h('button.btn.small.ghost', { title: 'npm i -g @openai/codex@latest', onclick: () => call('run_in_console', { cwd: 'C:\\', command: 'npm i -g @openai/codex@latest', title: 'Atualizar Codex' }).then(() => toast('Atualizando o Codex num console.')) }, 'Atualizar CLI') : null)),
       h('button.btn.small.ghost', { onclick: () => { listas = null; paintClis(); carregarListas().then(paint); } }, icon('round', 12), 'Atualizar'));
+  }
+  // Limites por IA: agentes ao mesmo tempo (o app bloqueia acima) e reserva de uso de cada conta.
+  const limBox = h('div.limbox');
+  const PAD_MAX = { claude: 4, agy: 2, codex: 2, opencode: 2 };
+  async function paintLimites(forcar) {
+    const st = app.settings; st.limites_agentes ||= {}; st.limites_uso ||= {};
+    let r = {}; try { r = await call('agentes', { args: forcar ? ['uso', '--forcar'] : ['uso'] }); } catch { }
+    const pct = (v) => (v == null ? '?' : Math.round(v) + '%');
+    const usoTxt = (c) => {
+      const u = r.uso?.[c];
+      if (c === 'opencode') return 'uso depende do provedor (não medido)';
+      if (c === 'agy') return u ? `Gemini: 5 h ${pct(u.gemini?.cinco)} · semana ${pct(u.gemini?.semana)} — Claude/GPT: 5 h ${pct(u.outros?.cinco)} · semana ${pct(u.outros?.semana)}` : 'não consegui medir';
+      if (c === 'claude') return u ? `5 h ${pct(u.cinco)} · semana ${pct(u.semana)}` : 'medido quando uma sessão roda';
+      return u ? (u.cinco == null ? `semana ${pct(u.semana)} (esta conta não tem limite de 5 h)` : `5 h ${pct(u.cinco)} · semana ${pct(u.semana)}`) : 'medido depois do primeiro uso';
+    };
+    const num = (obj, k, ph, salvar) => h('input', { type: 'number', min: 0, max: k === 'max' || k === 'min' ? 20 : 100, value: obj[k] ?? '', placeholder: ph, style: { width: '70px' },
+      onchange: (e) => { const v = e.target.value.trim(); if (v === '') delete obj[k]; else obj[k] = +v; salvar(); } });
+    const salvarLim = async (c) => { if (c === 'agy') { const m = st.limites_agentes.agy?.max; if (m >= 1 && m <= 4) st.gemini_max = String(m); } await saveSettings(); };
+    clear(limBox).append(h('div.limgrid', null,
+      h('b', null, 'IA'), h('b', null, 'Mín.'), h('b', null, 'Máx. ao mesmo tempo'), h('b', null, 'Parar no uso de 5 h (%)'), h('b', null, 'Parar no uso semanal (%)'), h('b', null, 'Uso agora'),
+      ...['claude', 'agy', 'codex', 'opencode'].flatMap((c) => {
+        const la = (st.limites_agentes[c] ||= {}), lu = (st.limites_uso[c] ||= {});
+        const bloq = r.limites?.[c]?.bloqueio, rod = r.limites?.[c]?.rodando;
+        return [h('span', null, nomeCli(c)), num(la, 'min', '0', () => salvarLim(c)), num(la, 'max', String(c === 'agy' && st.gemini_max ? st.gemini_max : PAD_MAX[c]), () => salvarLim(c)),
+          c === 'opencode' ? h('span.dim', null, '—') : num(lu, 'cinco', 'sem', () => salvarLim(c)), c === 'opencode' ? h('span.dim', null, '—') : num(lu, 'semana', 'sem', () => salvarLim(c)),
+          h('span.dim' + (bloq ? '.limbloq' : ''), { title: bloq || '' }, (rod ? `${rod} rodando · ` : '') + usoTxt(c) + (bloq ? ' · reserva atingida' : ''))];
+      })),
+      h('button.btn.small.ghost', { style: { marginTop: '6px' }, onclick: () => paintLimites(true) }, icon('round', 12), 'Medir agora'));
   }
   const corpo = h('div');
   function paint() {
@@ -119,24 +156,32 @@ export function modelosView() {
   }
   root.append(h('h3', null, 'Modelos por papel (game-protocol-papayotron)'),
     h('p.dim', null, 'Quem orquestra, dirige, executa e revisa em cada modo e nível, em qualquer uma das CLIs abaixo. Quando sair um modelo novo, é só escolher aqui; a skill não precisa ser reescrita.'),
-    clis, corpo);
-  paintClis(); paint(); carregarListas().then(paint);
+    clis,
+    h('h4', { style: { marginTop: '14px' } }, 'IA principal do chat'),
+    h('p.dim', { style: { fontSize: '12.5px' } }, 'Quem conversa com você no chat e chama os agentes, nos projetos que não escolheram outra no topo do chat. Codex e Antigravity recebem o mesmo prompt do app e chamam os outros papéis pela ponte. O papel Orquestrador de um nível, se definido, vale para as rodadas daquele nível.'),
+    select([['claude', 'Claude'], ['codex', 'ChatGPT (Codex)'], ['agy', 'Antigravity']], app.settings.chat_engine || 'claude', async (v) => { app.settings.chat_engine = v; await saveSettings(); toast('Vale para as próximas sessões.', 'ok'); }),
+    h('h4', { style: { marginTop: '14px' } }, 'Limites por IA'),
+    h('p.dim', { style: { fontSize: '12.5px' } }, 'Máximo = agentes daquela IA rodando ao mesmo tempo (vazio = padrão; 0 = sem limite). Acima dele o app recusa o subagente Claude e a ponte põe a tarefa na fila. Mínimo é só uma orientação para a IA dividir o trabalho. A reserva para de usar aquela conta quando o uso passar do número (ex.: semanal 90 guarda 10% da semana).'),
+    limBox, corpo);
+  paintClis(); paint(); paintLimites(false); carregarListas().then(paint);
   return root;
 }
 
 /** Texto da rodada (vai para .papayotron/modelos-rodada.md). Devolve também o modelo Claude do orquestrador, se houver. */
-export function modelosRodada(modo, nivel) {
+export function modelosRodada(modo, nivel, motorAtual = 'claude') {
   const m = cfg(), pn = m.niveis[modo]?.[nivel] || {};
   const def = PAPEIS.filter(([k]) => definido(pn[k]));
   const extras = m.extras.filter((x) => x.nome && definido(x) && (!x.modos || x.modos.includes(modo)));
-  const orq = pn.orquestrador?.cli === 'claude' && pn.orquestrador?.modelo ? pn.orquestrador : null;
+  const orq = ['claude', 'codex', 'agy'].includes(pn.orquestrador?.cli) && pn.orquestrador?.modelo ? pn.orquestrador : null;
+  // Sessão em Claude: papéis Claude são subagentes; em Codex/Antigravity, tudo vai pela ponte.
+  const motor = orq ? orq.cli : motorAtual;
   if (!def.length && !extras.length) return { doc: '', orq: null };
-  const como = (v) => v.cli === 'claude'
+  const como = (v) => v.cli === 'claude' && motor === 'claude'
     ? `subagente (Agent) com \`model: ${v.modelo}\`${v.esforco ? ` e \`effort: ${v.esforco}\`` : ''}`
     : `ponte: \`node "$PAPAYOTRON_AGENTES" rodar --cli ${v.cli} --modelo ${v.modelo}${v.esforco ? ` --esforco ${v.esforco}` : ''}${v.provedor ? ` --provedor ${v.provedor}` : ''} --titulo "…" --tarefa .papayotron/agentes/<papel>-<assunto>.md (--so-leitura | --escopo "…")\``;
   const linhas = def.map(([k, nome, desc, pad]) => {
     const v = pn[k], mod = `${nomeCli(v.cli)} \`${v.modelo}\`${v.esforco ? ` (${v.esforco})` : ''}`;
-    if (k === 'orquestrador' && v.cli === 'claude') return `- **${nome}:** ${mod}: é esta sessão (o app já a abriu nesse modelo). ${desc}`;
+    if (k === 'orquestrador' && orq) return `- **${nome}:** ${mod}: é esta sessão (o app já a abriu nesse modelo). ${desc}`;
     return `- **${nome}:** ${mod} (no lugar de: ${pad(nivel)}). ${desc}\n  Como chamar: ${como(v)}.`;
   });
   const ex = extras.map((x) => `- **${x.nome}** (papel próprio): ${nomeCli(x.cli)} \`${x.modelo}\`. Quando usar: ${x.quando || '—'}\n  Como chamar: ${como(x)}.`);

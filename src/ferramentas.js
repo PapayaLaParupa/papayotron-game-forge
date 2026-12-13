@@ -35,6 +35,12 @@ export const CATALOGO = [
   ] },
 ];
 const TODOS = CATALOGO.flatMap((c) => c.itens);
+// Preferências de uso de cada ferramenta (campo "Minhas preferências" em Ajustes › Ferramentas):
+// texto livre do usuário, como "use só o modelo X" ou "use a skill Y com esse modelo". Vazio = sem preferência.
+export const PREF_PADRAO = {};
+/** Preferência efetiva de uma ferramenta: a do usuário (mesmo vazia) ou o padrão. */
+export const prefDe = (s, id) => (s.ferramentas_pref && Object.prototype.hasOwnProperty.call(s.ferramentas_pref, id) ? s.ferramentas_pref[id] : PREF_PADRAO[id] || '');
+
 
 /** Texto que vai para o prompt de sistema de todos os projetos. */
 export function ferramentasDoc(s = app.settings) {
@@ -42,8 +48,8 @@ export function ferramentasDoc(s = app.settings) {
   const proprias = (s.ferramentas_proprias || []).filter((t) => t && t.nome);
   if (!marc.length && !proprias.length) return '';
   return ['## Ferramentas disponíveis (marcadas pelo usuário no Papayotron)',
-    'Use cada uma na etapa certa sem esperar o usuário lembrar. Ferramenta fora desta lista: pergunte antes de depender dela.', '',
-    ...marc.map((t) => `- **${t.nome}:** ${t.uso}`),
+    'Use cada uma na etapa certa sem esperar o usuário lembrar. Ferramenta fora desta lista: pergunte antes de depender dela. As preferências do usuário de cada ferramenta (modelo, skill, quando usar) prevalecem sobre o que as skills de geração disserem.', '',
+    ...marc.map((t) => { const pr = prefDe(s, t.id).trim(); return `- **${t.nome}:** ${t.uso}${pr ? `\n  Preferências do usuário (valem mais que as skills): ${pr}` : ''}`; }),
     ...proprias.map((t) => `- **${t.nome}** (do usuário)${t.url ? ` — ${t.url}` : ''}: ${t.instr || 'sem instruções'}`)].join('\n') + '\n';
 }
 export async function salvarFerramentasDoc() {
@@ -58,14 +64,18 @@ export function ferramentasEditor(onChange) {
   const proprias = (s.ferramentas_proprias || []).map((t) => ({ ...t }));
   const box = h('div.ferr');
   let det = {};
-  const salvar = async () => { s.ferramentas = [...marc]; s.ferramentas_proprias = proprias.filter((t) => t.nome?.trim()); await saveSettings(); await salvarFerramentasDoc(); onChange?.(); };
+  const prefs = { ...(s.ferramentas_pref || {}) };
+  const salvar = async () => { s.ferramentas = [...marc]; s.ferramentas_proprias = proprias.filter((t) => t.nome?.trim()); s.ferramentas_pref = prefs; await saveSettings(); await salvarFerramentasDoc(); onChange?.(); };
   function paint() {
     clear(box);
     for (const c of CATALOGO) {
       box.append(h('h4', null, c.cat));
-      box.append(h('div.ferrgrid', null, c.itens.map((t) => h('label.ferritem' + (marc.has(t.id) ? '.on' : ''), null,
+      box.append(h('div.ferrgrid', null, c.itens.map((t) => h('div.ferritem' + (marc.has(t.id) ? '.on' : ''), null,
         h('input', { type: 'checkbox', checked: marc.has(t.id), onchange: (e) => { e.target.checked ? marc.add(t.id) : marc.delete(t.id); salvar(); paint(); } }),
-        h('div', null, h('b', null, t.nome, t.det && det[t.det] ? h('span.ferrdet', null, ' detectado') : null), h('span.dim', null, t.desc))))));
+        h('div', null, h('b', { style: { cursor: 'pointer' }, onclick: () => { marc.has(t.id) ? marc.delete(t.id) : marc.add(t.id); salvar(); paint(); } }, t.nome, t.det && det[t.det] ? h('span.ferrdet', null, ' detectado') : null), h('span.dim', null, t.desc),
+          marc.has(t.id) ? h('textarea.ferrpref', { rows: 3, placeholder: 'Minhas preferências: ex. "use só o modelo X", "use a skill Y com esse modelo", "só para personagens"…',
+            value: prefDe({ ferramentas_pref: prefs }, t.id), onchange: (e) => { prefs[t.id] = e.target.value; salvar(); } }) : null,
+          marc.has(t.id) && PREF_PADRAO[t.id] ? h('button.btn.ghost.small', { style: { alignSelf: 'flex-start' }, title: 'Volta ao texto padrão', onclick: () => { delete prefs[t.id]; salvar(); paint(); } }, 'Voltar ao padrão') : null)))));
     }
     box.append(h('h4', null, 'Minhas ferramentas'), h('p.dim', { style: { fontSize: '12.5px' } }, 'Qualquer outra coisa que você usa: nome, link (opcional) e como a IA deve usar.'));
     proprias.forEach((t, i) => box.append(h('div.ferrown', null,

@@ -378,3 +378,9 @@ pre.diff .hunk { color: var(--muted); display: block; margin-top: 8px; }
 .orcgrid { display: grid; grid-template-columns: minmax(160px, 220px) 1fr; gap: 6px 12px; align-items: center; }
 .orcgrid label { font-weight: 600; }
 .orcgastos { white-space: pre-wrap; background: var(--bg2); padding: 12px; border-radius: 10px; font-size: 12.5px; max-height: 320px; overflow: auto; }
+.ferritem.on { grid-column: 1 / -1; }
+.ferritem > div { flex: 1; min-width: 0; }
+.ferrpref { width: 100%; margin-top: 6px; font-size: 12.5px; }
+.limgrid { display: grid; grid-template-columns: 150px 80px 140px 150px 160px 1fr; gap: 6px 10px; align-items: center; font-size: 13px; }
+.limgrid b { font-size: 12px; color: var(--muted, #9aa); font-weight: 600; }
+.limbloq { color: #f59e0b !important; }

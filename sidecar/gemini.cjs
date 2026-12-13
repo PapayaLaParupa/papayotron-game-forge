@@ -78,7 +78,10 @@ const MODELS = () => {
   const pick = (v, nivel) => (v && (!ids || ids.has(v)) ? v : DEFAULTS[nivel]);
   return { dificil: pick(s.gemini_carbon, 'dificil'), claro: pick(s.gemini_argon, 'claro'), imagem: pick(s.gemini_imagem, 'imagem') };
 };
-const MAX = () => Math.max(1, Math.min(4, +(settings().gemini_max || 2)));
+// Mesmo limite de "Antigravity" da aba Ajustes › Modelos (vazio = gemini_max ou 2; 0 = sem limite).
+const MAX = () => { const v = settings().limites_agentes?.agy?.max; if (v !== undefined && v !== null && v !== '') return +v > 0 ? +v : 99; return Math.max(1, Math.min(4, +(settings().gemini_max || 2))); };
+// Agentes do Antigravity pela ponte de agentes (agentes.cjs --cli agy) dividem a mesma cota.
+const agyDaPonte = () => { const d = path.join(DATA, 'agentes', 'jobs'); let n = 0; try { for (const f of fs.readdirSync(d)) if (f.endsWith('.json')) { const j = readJ(path.join(d, f)); if (j && j.cli === 'agy' && j.estado === 'rodando' && alive(j.workerPid)) n++; } } catch { } return n; };
 
 function agyPath() {
   const la = process.env.LOCALAPPDATA || '';
@@ -187,11 +190,20 @@ async function worker(id) {
   while (true) {
     job = readJ(jobFile(id)); if (!job || job.estado === 'cancelado') return;
     sweep();
-    const running = jobs().filter((x) => x.estado === 'rodando' && alive(x.workerPid)).length;
+    const running = jobs().filter((x) => x.estado === 'rodando' && alive(x.workerPid)).length + agyDaPonte();
     const ahead = jobs().filter((x) => x.estado === 'fila' && x.criado < job.criado && alive(x.workerPid)).length;
     if (running + ahead < MAX()) break;
     upd({ etapa: `na fila (${running} rodando)` }); await sleep(4000);
   }
+  // Reserva de uso do Antigravity (Ajustes › Modelos › Limites por IA): a ponte de agentes mede e decide.
+  try {
+    const ag = path.join(DATA, 'agentes.cjs');
+    if (fs.existsSync(ag)) {
+      const out = cp.execFileSync(process.execPath, [ag, 'reserva', '--cli', 'agy', '--modelo', job.modelo || 'gemini'], { encoding: 'utf8', windowsHide: true, timeout: 60000, env: { ...process.env, PAPAYOTRON_DATA: DATA } });
+      const l = out.split(/\r?\n/).filter((x) => x.startsWith('{')).pop(); const b = l ? JSON.parse(l).bloqueio : '';
+      if (b) return upd({ estado: 'falhou', fim: Date.now(), erro: b + ' Não rodei. Faça você mesmo ou deixe para depois.' });
+    }
+  } catch { }
   const before = snapshot(job.pasta);
   upd({ estado: 'rodando', iniciado: Date.now(), etapa: 'começando' });
   log(`[gemini] ${job.nivel} (${job.modelo}) começou: ${job.titulo}`);

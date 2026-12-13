@@ -36,15 +36,116 @@ function agyPath() {
   try { for (const d of fs.readdirSync(path.join(la, 'Microsoft', 'WinGet', 'Packages'))) if (/^Google\.AntigravityCLI/i.test(d)) { const p = path.join(la, 'Microsoft', 'WinGet', 'Packages', d, 'agy.exe'); if (fs.existsSync(p)) return p; } } catch { }
   return which('agy');
 }
-function codexJs() { const p = path.join(process.env.APPDATA || '', 'npm', 'node_modules', '@openai', 'codex', 'bin', 'codex.js'); return fs.existsSync(p) ? p : null; }
+// Codex do npm global: procura pelo APPDATA, pela pasta real do usuário e ao lado do `codex` do PATH
+// (o APPDATA pode estar trocado, e o npm pode ter outro prefixo).
+function codexJs() {
+  const rel = ['node_modules', '@openai', 'codex', 'bin', 'codex.js'];
+  const bases = [path.join(process.env.APPDATA || '', 'npm'), path.join(os.homedir(), 'AppData', 'Roaming', 'npm')];
+  const w = which('codex'); if (w) bases.push(path.dirname(w));
+  for (const b of bases) { const p = path.join(b, ...rel); if (b && fs.existsSync(p)) return p; }
+  return null;
+}
 function opencodePath() {
   // Preferir o CLI que vem com o OpenCode Desktop (mais novo e com o mesmo banco do app).
-  const base = path.join(process.env.APPDATA || '', 'ai.opencode.desktop', 'cli');
-  try { const vs = fs.readdirSync(base).sort(); for (let i = vs.length - 1; i >= 0; i--) { const p = path.join(base, vs[i], 'opencode-cli.exe'); if (fs.existsSync(p)) return p; } } catch { }
+  for (const raiz of [process.env.APPDATA || '', path.join(os.homedir(), 'AppData', 'Roaming')]) {
+    const base = path.join(raiz, 'ai.opencode.desktop', 'cli');
+    try { const vs = fs.readdirSync(base).sort(); for (let i = vs.length - 1; i >= 0; i--) { const p = path.join(base, vs[i], 'opencode-cli.exe'); if (fs.existsSync(p)) return p; } } catch { }
+  }
   return which('opencode');
 }
 function clis() {
   return { claude: which('claude'), agy: agyPath(), codex: codexJs(), opencode: opencodePath() };
+}
+
+// ---------------------------------------------------------------- limites (Ajustes › Modelos › Limites por IA)
+const ROOT = path.dirname(DATA);
+const settings = () => readJ(path.join(ROOT, 'settings.json')) || {};
+const alive = (pid) => { if (!pid) return false; try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
+const PADRAO_MAX = { claude: 4, agy: 2, codex: 2, opencode: 2 };
+// Agentes ao mesmo tempo por IA. Vazio = padrão; 0 = sem limite. Antigravity divide a cota com a ponte do Gemini.
+function maxDe(cli) {
+  const s = settings(), v = s.limites_agentes?.[cli]?.max;
+  if (v === undefined || v === null || v === '') return cli === 'agy' && s.gemini_max ? +s.gemini_max : PADRAO_MAX[cli] || 2;
+  return +v > 0 ? +v : 0;
+}
+function rodandoDe(cli) {
+  let n = 0;
+  for (const f of fs.readdirSync(JOBS)) if (f.endsWith('.json')) { const j = readJ(path.join(JOBS, f)); if (j && j.cli === cli && j.estado === 'rodando' && alive(j.workerPid)) n++; }
+  if (cli === 'agy') { // delegações da ponte do Gemini ($PAPAYOTRON_GEMINI) usam a mesma conta
+    const gj = path.join(ROOT, 'gemini', 'jobs');
+    try { for (const f of fs.readdirSync(gj)) if (f.endsWith('.json')) { const j = readJ(path.join(gj, f)); if (j && j.estado === 'rodando' && alive(j.workerPid)) n++; } } catch { }
+  }
+  if (cli === 'claude') { // subagentes Claude das sessões (hook limite-agentes.cjs)
+    const d = path.join(DATA, 'claude-ativos');
+    try { for (const f of fs.readdirSync(d)) if (f.endsWith('.json')) { const st = readJ(path.join(d, f)); if (st) n += Object.values(st.ativos || {}).filter((t) => Date.now() - t < 3 * 3600e3).length; } } catch { }
+  }
+  return n;
+}
+
+// Uso de cada conta, em % usado (0–100). null = não dá para medir.
+function codexUso() {
+  // O Codex grava os limites da conta em cada sessão: ~/.codex/sessions/AAAA/MM/DD/rollout-*.jsonl
+  const base = path.join(os.homedir(), '.codex', 'sessions');
+  const ult = (d) => { try { return fs.readdirSync(d).sort().reverse(); } catch { return []; } };
+  const arqs = [];
+  for (const a of ult(base)) { for (const m of ult(path.join(base, a))) { for (const d of ult(path.join(base, a, m))) {
+    for (const f of ult(path.join(base, a, m, d))) if (f.endsWith('.jsonl')) arqs.push(path.join(base, a, m, d, f));
+    if (arqs.length >= 6) break; } if (arqs.length >= 6) break; } if (arqs.length >= 6) break; }
+  let melhor = null;
+  for (const f of arqs) {
+    let t; try { t = fs.readFileSync(f, 'utf8'); } catch { continue; }
+    const i = t.lastIndexOf('"rate_limits":'); if (i < 0) continue;
+    const st = fs.statSync(f).mtimeMs; if (melhor && st <= melhor.em) continue;
+    try {
+      const fim = t.indexOf('\n', i); const linha = t.slice(t.lastIndexOf('\n', i) + 1, fim < 0 ? undefined : fim);
+      const rl = JSON.parse(linha).payload?.rate_limits || JSON.parse(linha).rate_limits;
+      const pct = (w) => (!w ? null : w.resets_at && w.resets_at * 1000 < Date.now() ? 0 : +w.used_percent);
+      // Qual janela é qual vem de window_minutes (300 = 5 h, 10080 = 7 dias): em alguns planos só existe a
+      // semanal, e ela chega como "primary". Sem window_minutes, vale a ordem antiga (primary = 5 h).
+      let cinco = null, semana = null;
+      for (const [w, pos] of [[rl.primary, 'p'], [rl.secondary, 's']]) {
+        if (!w) continue;
+        const min = +w.window_minutes || 0;
+        if (min ? min <= 720 : pos === 'p') cinco ||= w; else semana ||= w;
+      }
+      melhor = { cinco: pct(cinco), semana: pct(semana), resetCinco: cinco?.resets_at ? cinco.resets_at * 1000 : null, resetSemana: semana?.resets_at ? semana.resets_at * 1000 : null, plano: rl.plan_type || null, em: st };
+    } catch { }
+  }
+  return melhor;
+}
+function agyUso(forcar) {
+  // `agy usage` demora uns segundos: guarda por 3 min.
+  const cache = path.join(DATA, 'uso-agy.json'), c = readJ(cache);
+  if (!forcar && c && Date.now() - c.em < 180e3) return c;
+  const a = agyPath(); if (!a) return null;
+  let out = '';
+  try { out = cp.execFileSync(a, ['usage'], { encoding: 'utf8', windowsHide: true, timeout: 45000, stdio: ['ignore', 'pipe', 'ignore'] }); } catch (e) { out = String(e.stdout || ''); }
+  const r = { em: Date.now(), gemini: {}, outros: {} };
+  for (const l of out.split(/\r?\n/)) {
+    const m = /^(.+?)\t(Weekly|Five Hour) Limit Remaining\t(\d+(?:\.\d+)?)%\t?(.*)$/i.exec(l.trim()); if (!m) continue;
+    const g = /gemini/i.test(m[1]) ? r.gemini : r.outros, k = /weekly/i.test(m[2]) ? 'semana' : 'cinco';
+    g[k] = 100 - +m[3]; if (m[4]) g[k === 'semana' ? 'resetSemana' : 'resetCinco'] = Date.parse(m[4]) || null;
+  }
+  if (r.gemini.semana == null && r.outros.semana == null) return c || null;
+  try { fs.writeFileSync(cache, JSON.stringify(r)); } catch { }
+  return r;
+}
+function claudeUso() { const u = readJ(path.join(ROOT, 'uso-claude.json')); return u && Date.now() - (u.em || 0) < 30 * 60e3 ? u : null; }
+/** Uso da conta que este modelo gasta. */
+function usoDe(cli, modelo) {
+  if (cli === 'codex') return codexUso();
+  if (cli === 'claude') return claudeUso();
+  if (cli === 'agy') { const u = agyUso(); if (!u) return null; return /^gemini/i.test(String(modelo || 'gemini')) ? u.gemini : u.outros; }
+  return null;
+}
+/** Texto do motivo se a reserva do usuário já foi atingida; '' se pode rodar. */
+function reservaAtingida(cli, modelo) {
+  const lim = settings().limites_uso?.[cli] || {}; if (!(+lim.semana > 0) && !(+lim.cinco > 0)) return '';
+  const u = usoDe(cli, modelo); if (!u) return '';
+  const nome = { claude: 'Claude', agy: 'Antigravity', codex: 'ChatGPT (Codex)', opencode: 'OpenCode' }[cli] || cli;
+  if (+lim.semana > 0 && u.semana != null && u.semana >= +lim.semana) return `Reserva de uso: o uso semanal do ${nome} está em ${Math.round(u.semana)}% e o limite que o usuário definiu é ${lim.semana}%.`;
+  if (+lim.cinco > 0 && u.cinco != null && u.cinco >= +lim.cinco) return `Reserva de uso: o uso de 5 horas do ${nome} está em ${Math.round(u.cinco)}% e o limite que o usuário definiu é ${lim.cinco}%.`;
+  return '';
 }
 
 // ---------------------------------------------------------------- arquivos alterados (antes × depois)
@@ -68,6 +169,8 @@ function montar(job, prompt) {
     const a = ['-p', '--output-format', 'json', '--model', job.modelo, '--permission-mode', job.soLeitura ? 'default' : 'bypassPermissions', '--no-session-persistence'];
     if (job.soLeitura) a.push('--allowedTools', 'Read', 'Glob', 'Grep');
     if (job.esforco) a.push('--effort', job.esforco);
+    // Os subagentes desse Claude também respeitam o limite de agentes (mesmos hooks da sessão do app).
+    const lim = path.join(path.dirname(DATA), 'limite-settings.json'); if (fs.existsSync(lim)) a.push('--settings', lim);
     return { cmd: c.claude, args: a, stdin: prompt, ler: (so) => { try { return JSON.parse(so).result || so; } catch { return so; } } };
   }
   if (job.cli === 'agy') {
@@ -111,7 +214,20 @@ function promptDe(job) {
 
 async function worker(id) {
   const upd = (patch) => { const j = { ...readJ(jobFile(id)), ...patch }; writeJ(jobFile(id), j); return j; };
-  let job = upd({ estado: 'rodando', iniciado: Date.now(), workerPid: process.pid });
+  let job = upd({ workerPid: process.pid });
+  // Vez na fila: no máximo N agentes desta IA ao mesmo tempo (Ajustes › Modelos › Limites por IA).
+  while (true) {
+    job = readJ(jobFile(id)); if (!job || job.estado === 'cancelado') return;
+    const max = maxDe(job.cli); if (!max) break;
+    const ahead = fs.readdirSync(JOBS).filter((f) => f.endsWith('.json')).map((f) => readJ(path.join(JOBS, f)))
+      .filter((x) => x && x.cli === job.cli && x.estado === 'fila' && x.criado < job.criado && alive(x.workerPid)).length;
+    const rod = rodandoDe(job.cli);
+    if (rod + ahead < max) break;
+    upd({ etapa: `na fila (${rod} de ${max} rodando)` }); await sleep(4000);
+  }
+  const res = reservaAtingida(job.cli, job.modelo);
+  if (res) return upd({ estado: 'falhou', fim: Date.now(), erro: res + ' Não rodei. Faça esta parte você mesmo, use outro papel ou deixe para depois.' });
+  job = upd({ estado: 'rodando', iniciado: Date.now(), etapa: '' });
   const log = (m) => { try { fs.appendFileSync(logFile(id), m); } catch { } };
   let spec;
   try { spec = montar(job, promptDe(job)); } catch (e) { return upd({ estado: 'falhou', erro: String(e), fim: Date.now() }); }
@@ -120,7 +236,8 @@ async function worker(id) {
   upd({ cliPid: child.pid });
   let so = '';
   child.stdout.on('data', (d) => { so += d; log(String(d)); });
-  child.stderr.on('data', (d) => log(String(d)));
+  let se = '';
+  child.stderr.on('data', (d) => { se += d; log(String(d)); });
   // Sempre fechar a entrada: o OpenCode fica esperando o stdin se ele ficar aberto.
   if (spec.stdin != null) child.stdin.write(spec.stdin);
   child.stdin.end();
@@ -129,7 +246,13 @@ async function worker(id) {
   if (job.estado === 'cancelado') return;
   const resposta = String(spec.ler(so) || '').trim();
   const arquivos = job.soLeitura ? [] : scan(job.pasta, t0).map((p) => path.relative(job.pasta, p).replace(/\\/g, '/')).slice(0, 200);
-  upd({ estado: code === 0 && resposta ? 'feito' : 'falhou', resposta: resposta.slice(0, 20000), arquivos, codigo: code, fim: Date.now(), erro: code === 0 && resposta ? undefined : (resposta || 'saiu com código ' + code).slice(0, 1500) });
+  // Causas conhecidas com o conserto, para a IA e para o usuário não ficarem só com "código 1".
+  const tudo = so + '\n' + se;
+  let dica = '';
+  if (/not supported when using Codex with a ChatGPT account|Model metadata for .* not found/i.test(tudo)) dica = 'O Codex instalado é antigo para este modelo. Atualize com: npm i -g @openai/codex@latest (ou o botão Atualizar em Ajustes › Modelos).';
+  else if (/Not logged in|Please log ?in|401 Unauthorized/i.test(tudo)) dica = 'A CLI não está logada. Entre pela aba Ajustes › Modelos (botão Entrar).';
+  const falhou = !(code === 0 && resposta);
+  upd({ estado: falhou ? 'falhou' : 'feito', resposta: resposta.slice(0, 20000), arquivos, codigo: code, fim: Date.now(), erro: falhou ? [dica, (resposta || (se.trim().split('\n').slice(-3).join(' ') || 'saiu com código ' + code))].filter(Boolean).join(' ').slice(0, 1500) : undefined });
 }
 
 function resumo(j) {
@@ -152,7 +275,17 @@ async function aguardar(id, maxS) {
   const [op, ...rest] = process.argv.slice(2);
   const o = args(rest);
   if (op === 'worker') return worker(o._[0]);
-  if (op === 'clis') return done({ ok: true, ...clis() });
+  if (op === 'clis') {
+    const c = clis(), login = {};
+    // Codex: "Logged in using ChatGPT" / "Logged in using an API key" / "Not logged in"
+    if (c.codex) {
+      try { const r = cp.spawnSync(process.execPath, [c.codex, 'login', 'status'], { encoding: 'utf8', windowsHide: true, timeout: 20000 });
+        const t = `${r.stdout || ''}\n${r.stderr || ''}`; const m = /Logged in using (?:an? )?([\w ]+)/i.exec(t);
+        login.codex = m ? m[1].trim() : (/not logged in/i.test(t) ? '' : null);
+      } catch { login.codex = null; }
+    }
+    return done({ ok: true, ...c, login });
+  }
   if (op === 'modelos') {
     // Modelos que cada CLI aceita (para as listas da aba Ajustes › Modelos).
     const c = clis(), cli = String(o.cli || '');
@@ -161,7 +294,18 @@ async function aguardar(id, maxS) {
         return done({ ok: true, modelos: out.split(/\r?\n/).map((l) => l.trim()).filter((l) => /^[\w.~-]+\/\S+$/.test(l)) }); } catch (e) { return done({ ok: false, modelos: [], error: String(e.message || e).slice(0, 200) }); }
     }
     if (cli === 'codex') {
-      // Catálogo do provedor configurado no ~/.codex (se houver); com o login do ChatGPT, os nomes dependem do plano.
+      // Login do ChatGPT: o próprio Codex guarda a lista da conta em ~/.codex/models_cache.json (os da lista primeiro).
+      try {
+        const j = JSON.parse(fs.readFileSync(path.join(os.homedir(), '.codex', 'models_cache.json'), 'utf8'));
+        const ms = (j.models || []).filter((m) => m && m.slug);
+        if (ms.length) {
+          ms.sort((a, b) => (a.visibility === 'list' ? 0 : 1) - (b.visibility === 'list' ? 0 : 1));
+          const detalhes = ms.map((m) => ({ id: m.slug, nome: (m.display_name || m.slug) + (m.visibility === 'list' ? '' : ' (oculto)'),
+            esforcos: (m.supported_reasoning_levels || []).map((x) => x.effort).filter(Boolean), padrao: m.default_reasoning_level || '' }));
+          return done({ ok: true, modelos: detalhes.map((d) => d.id), detalhes, atualizado: j.fetched_at || '' });
+        }
+      } catch { }
+      // Catálogo do provedor configurado no ~/.codex (se houver).
       try { const cfgT = fs.readFileSync(path.join(os.homedir(), '.codex', 'config.toml'), 'utf8'); const m = /model_catalog_json\s*=\s*"([^"]+)"/.exec(cfgT);
         if (m) { const j = JSON.parse(fs.readFileSync(m[1], 'utf8')); const arr = Array.isArray(j) ? j : (j.models || Object.values(j)); return done({ ok: true, modelos: arr.map((x) => x.id || x.slug || x.name).filter(Boolean) }); } } catch { }
       return done({ ok: true, modelos: [] });
@@ -185,6 +329,13 @@ async function aguardar(id, maxS) {
     w.unref();
     if (!o.esperar) return done({ ok: true, id, cli, modelo: job.modelo, pendente: true, dica: `Siga trabalhando; veja depois com: node "$PAPAYOTRON_AGENTES" aguardar ${id}` });
     return aguardar(id, +o['max-espera'] || 1800);
+  }
+  if (op === 'reserva') return done({ ok: true, bloqueio: reservaAtingida(String(o.cli || ''), String(o.modelo || '')) });
+  if (op === 'uso') {
+    // Uso de cada conta + limites (para a aba Ajustes › Modelos e para a IA conferir antes de delegar).
+    const forcar = !!o.forcar, u = { claude: claudeUso(), codex: codexUso(), agy: agyUso(forcar), opencode: null };
+    const lim = {}; for (const c of ['claude', 'agy', 'codex', 'opencode']) lim[c] = { max: maxDe(c), rodando: rodandoDe(c), reserva: settings().limites_uso?.[c] || {}, bloqueio: reservaAtingida(c, c === 'agy' ? 'gemini' : '') };
+    return done({ ok: true, uso: u, limites: lim });
   }
   if (op === 'aguardar') return aguardar(o._[0], +o['max-espera'] || 540);
   if (op === 'job') { const j = readJ(jobFile(o._[0])); return j ? done({ ok: true, job: resumo(j), log: (() => { try { return fs.readFileSync(logFile(j.id), 'utf8').slice(-3000); } catch { return ''; } })() }) : done({ ok: false, error: 'não achei' }, 1); }

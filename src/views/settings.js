@@ -13,7 +13,7 @@ export async function settingsView() {
   const mdir = h('input', { value: s.media_dir || '', style: { width: '100%' } });
   const linked = h('textarea', { rows: 4, value: (s.linked || []).join('\n'), style: { width: '100%' } });
   const model = select(MODELS, s.default_model || 'claude-opus-5-5');
-  const win = select([['200k', '200 mil tokens (recomendado)'], ['300k', '300 mil'], ['500k', '500 mil'], ['auto', 'Automático do Claude (o Opus só condensa perto de 1 milhão: caro)']], s.compact_window || '200k');
+  const win = select([['200k', '200 mil tokens (recomendado)'], ['300k', '300 mil'], ['500k', '500 mil'], ['auto', 'Automático de cada IA (o Opus só condensa perto de 1 milhão: caro)']], s.compact_window || '200k');
   const contract = await call('contract_text');
   // Limite de 5 h: em que % pedir a pausa segura e se retoma sozinho depois do reset.
   const guard = select([['80', '80%'], ['85', '85%'], ['90', '90% (recomendado)'], ['95', '95% (arriscado)'], ['off', 'Não vigiar']], s.five_guard || '90');
@@ -82,7 +82,7 @@ export async function settingsView() {
   const gMax = select([['1', '1 por vez'], ['2', '2 ao mesmo tempo (recomendado)'], ['3', '3 ao mesmo tempo']], s.gemini_max || '2');
   const gStat = h('div.muted', { style: { fontSize: '13px', margin: '6px 0 10px' } }, 'verificando…');
   const saveGemini = async () => {
-    s.gemini_enabled = gOn.checked; s.gemini_until = gUntil.value; s.gemini_max = gMax.value;
+    s.gemini_enabled = gOn.checked; s.gemini_until = gUntil.value; s.gemini_max = gMax.value; s.limites_agentes ||= {}; s.limites_agentes.agy = { ...(s.limites_agentes.agy || {}), max: +gMax.value };
     for (const [sel, key] of ROLES) if (sel.value) s[key] = sel.value;
     await saveSettings(); paintGemini();
   };
@@ -100,7 +100,7 @@ export async function settingsView() {
     field('Locais de projetos (um por linha)', roots),
     field('Projetos importados (vinculados no lugar; apague a linha para tirar da biblioteca, a pasta não é apagada)', linked),
     field('Modelo padrão das sessões', model),
-    field('Condensar a conversa quando o contexto chegar a (vale para sessões iniciadas depois de salvar)', win),
+    field('Condensar a conversa quando o contexto chegar a (vale para Claude, ChatGPT e Antigravity como IA principal, em sessões iniciadas depois de salvar)', win),
     h('div.optrow', null,
       field('Pausa segura quando o limite de 5 h chegar a', guard),
       field('Depois do reset', h('label.row', { style: { gap: '8px', alignItems: 'center' } }, autoRes, 'retomar sozinho (o app precisa estar aberto)'))),

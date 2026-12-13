@@ -17,6 +17,29 @@ export const geminiShort = (id) => {
   return m ? `${m[1][0].toUpperCase() + m[1].slice(1)} ${EFFORT_PT[m[2]]}` : id.replace(/^gemini-/, '');
 };
 export const EFFORTS = [['', 'Esforço padrão'], ['low', 'Baixo'], ['medium', 'Médio'], ['high', 'Alto'], ['xhigh', 'Muito alto'], ['max', 'Máximo']];
+// IA principal do chat (quem conversa com você e chama os agentes). Codex e Antigravity rodam pela chat-ponte.
+export const MOTORES = [['claude', 'Claude'], ['codex', 'ChatGPT (Codex)'], ['agy', 'Antigravity']];
+const NOME_MOTOR = Object.fromEntries(MOTORES);
+const MODELO_PADRAO = { codex: 'gpt-6.3-astra', agy: 'gemini-4-neon-high' };
+export const motorDe = (path) => localStorage.getItem('engine:' + path) || app.settings.chat_engine || 'claude';
+const kModelo = (path, m = motorDe(path)) => (m === 'claude' ? 'model:' : `model:${m}:`) + path;
+const kEsforco = (path, m = motorDe(path)) => (m === 'claude' ? 'effort:' : `effort:${m}:`) + path;
+const modeloDe = (path, m = motorDe(path)) => localStorage.getItem(kModelo(path, m)) || (m === 'claude' ? app.settings.default_model || 'claude-opus-5-5' : (listasMotor[m]?.[0]?.[0] || MODELO_PADRAO[m]));
+// Modelos das contas (Codex: ~/.codex/models_cache.json; Antigravity: agy models).
+const listasMotor = { claude: MODELS, codex: [], agy: [], codexEsf: {} };
+let listasCarregadas = null;
+function carregarListasMotor() {
+  return listasCarregadas ||= (async () => {
+    try { const r = await call('agentes', { args: ['modelos', '--cli', 'codex'] }); listasMotor.codex = (r.detalhes || []).filter((m) => !/oculto/.test(m.nome)).map((m) => [m.id, m.nome]); listasMotor.codexEsf = Object.fromEntries((r.detalhes || []).map((m) => [m.id, m.esforcos || []])); } catch { }
+    try { const r = await call('gemini', { args: ['modelos'] }); listasMotor.agy = (r.modelos || []).map((m) => [m.id, m.nome || m.id]); } catch { }
+  })();
+}
+const NOME_ESF = { none: 'Nenhum', low: 'Baixo', medium: 'Médio', high: 'Alto', xhigh: 'Muito alto', max: 'Máximo', ultra: 'Ultra', persistent: 'Persistente' };
+function esforcosDe(m, modelo) {
+  if (m === 'codex' && listasMotor.codexEsf[modelo]?.length) return [['', 'Esforço padrão'], ...listasMotor.codexEsf[modelo].map((e) => [e, NOME_ESF[e] || e])];
+  if (m === 'agy') return [['', 'Esforço padrão'], ...['low', 'medium', 'high', 'xhigh', 'max'].map((e) => [e, NOME_ESF[e]])];
+  return EFFORTS;
+}
 const NIVEIS = ['Normal', 'Médio', 'Alto', 'Máximo', 'Máximo+', 'Máximo++', 'Máximo+++', 'Legendary', 'Master', 'Master+', 'Studio'];
 
 const states = new Map();
@@ -141,11 +164,17 @@ export function initClaudeEvents() {
     if (s.gen && gen !== s.gen) return;
     if (e.type === 'system' && e.subtype === 'init') {
       s.alive = true; s.sessionId = e.session_id; s.model = e.model;
-      writeJson(P(project, 'sessao.json'), { session_id: e.session_id, model: e.model });
+      const eng = e.engine || 'claude'; s.sessEngine = eng; (s.porMotor ||= {})[eng] = { session_id: e.session_id, model: e.model };
+      if (eng === 'claude') s.ctxInfo = null;
+      writeJson(P(project, 'sessao.json'), { session_id: e.session_id, model: e.model, engine: eng, por_motor: s.porMotor });
+    } else if (e.type === 'system' && e.subtype === 'papayotron_ctx') {
+      // IA principal em outra CLI: janela e ponto de condensação dela (não os do Claude).
+      s.ctxInfo = { engine: e.engine, janela: e.janela || null, condensaEm: e.condensa_em || null };
     } else if (e.type === 'system' && e.subtype === 'compact_boundary') {
       const m = e.compact_metadata || {};
-      s.ctx = m.post_tokens || 0; saveCtx(project);
-      s.items.push({ kind: 'sys', text: `Contexto condensado${m.trigger === 'auto' ? ' automaticamente' : ''}: ${fmtK(m.pre_tokens)} → ${fmtK(m.post_tokens)} tokens` });
+      // O Antigravity não diz o tamanho depois de condensar: o medidor atualiza na próxima resposta.
+      if (m.post_tokens != null) { s.ctx = m.post_tokens; saveCtx(project); }
+      s.items.push({ kind: 'sys', text: `Contexto condensado${m.trigger === 'auto' ? ' automaticamente' : ''}${e.engine ? ' pelo ' + (NOME_MOTOR[e.engine] || e.engine) : ''}: ` + (m.post_tokens != null ? `${fmtK(m.pre_tokens)} → ${fmtK(m.post_tokens)} tokens` : `${m.pre_tokens ? fmtK(m.pre_tokens) + ' tokens resumidos' : 'conversa resumida'}`) });
     } else if (e.type === 'stream_event' && !e.parent_tool_use_id) {
       const ev = e.event;
       if (ev?.type === 'content_block_delta' && ev.delta?.type === 'text_delta') {
@@ -204,11 +233,12 @@ export function initClaudeEvents() {
   on('claude-exit', ({ project, gen }) => { const s = st(project); if (s.gen && gen !== s.gen) return; s.alive = false; s.running = false; s.items.push({ kind: 'sys', text: 'Sessão encerrada.' }); touch(project); saveChat(project); });
   on('claude-stderr', ({ project, line }) => { if (/error|erro/i.test(line)) { st(project).items.push({ kind: 'app', text: line.slice(0, 300) }); touch(project); } });
 
-  // reserva: se o CLI parar de mandar rate_limit_event enquanto trabalha, mede a cada 10 min
+  // Medição enquanto trabalha: Claude a cada 10 min se o CLI parar de mandar rate_limit_event;
+  // Codex/Antigravity a cada 3 min (não mandam eventos de uso), para a reserva parar uma rodada longa no meio.
   setInterval(async () => {
-    for (const [path, s] of states) if (s.running && Date.now() - s.usage.at > 10 * 60e3) {
+    for (const [path, s] of states) if (s.running && Date.now() - s.usage.at > (motorDe(path) === 'claude' ? 10 : 3) * 60e3) {
       s.usage.at = Date.now();
-      try { const r = await call('usage_probe'); s.usage = usageFrom(r.unifiedWindows); checkBudget(path); checkFiveHour(path); touch(path); } catch { }
+      try { await medirUso(path); checkBudget(path); checkFiveHour(path); checkReserva(path); touch(path); } catch { }
     }
   }, 60e3);
   // Retomada depois do reset: confere a cada 30 s os projetos pausados (inclusive os pausados antes de abrir o app).
@@ -224,10 +254,39 @@ export function initClaudeEvents() {
 }
 
 // ---------------------------------------------------------------- limite de 5 h: pausa segura e retomada
-const usageFrom = (w) => ({
-  week: Math.round((w.seven_day?.utilization ?? 0) * 100), five: Math.round((w.five_hour?.utilization ?? 0) * 100),
-  fiveReset: w.five_hour?.resetsAt || null, weekReset: w.seven_day?.resetsAt || null, at: Date.now(),
-});
+const usageFrom = (w) => {
+  const u = { week: Math.round((w.seven_day?.utilization ?? 0) * 100), five: Math.round((w.five_hour?.utilization ?? 0) * 100),
+    fiveReset: w.five_hour?.resetsAt || null, weekReset: w.seven_day?.resetsAt || null, at: Date.now() };
+  gravarUsoClaude(u);
+  return u;
+};
+// Último uso do Claude visto pelo app: a ponte e o limite de agentes leem para respeitar a reserva do usuário.
+let usoDir = null;
+async function gravarUsoClaude(u) {
+  try { usoDir ||= await call('app_data_dir'); await call('write_text', { path: usoDir + '\\uso-claude.json', content: JSON.stringify({ semana: u.week, cinco: u.five, resetSemana: u.weekReset ? u.weekReset * 1000 : null, resetCinco: u.fiveReset ? u.fiveReset * 1000 : null, em: Date.now() }) }); } catch { }
+}
+/** Mede o uso da conta da IA principal do projeto (Claude: usage_probe; Codex/Antigravity: ponte de agentes). */
+async function medirUso(path) {
+  const m = motorDe(path), s = st(path);
+  if (m === 'claude') { const r = await call('usage_probe'); s.usage = usageFrom(r.unifiedWindows); return s.usage; }
+  const r = await call('agentes', { args: ['uso'] });
+  let u = r.uso?.[m]; if (m === 'agy') u = /^gemini/i.test(modeloDe(path, m)) ? u?.gemini : u?.outros;
+  if (!u || (u.semana == null && u.cinco == null)) throw new Error('sem medida');
+  // Uma janela que a conta não tem (ex.: plano do ChatGPT só com limite semanal) fica null, não 0%.
+  s.usage = { week: u.semana == null ? null : Math.round(u.semana), five: u.cinco == null ? null : Math.round(u.cinco), fiveReset: u.resetCinco ? Math.floor(u.resetCinco / 1000) : null, weekReset: u.resetSemana ? Math.floor(u.resetSemana / 1000) : null, at: Date.now(), motor: m };
+  return s.usage;
+}
+// Reserva de uso (Ajustes › Modelos › Limites por IA) da IA principal: pede o wrap-up uma vez quando passa.
+async function checkReserva(path) {
+  const s = st(path), m = motorDe(path), lim = app.settings.limites_uso?.[m] || {};
+  if (!s.running || s.reservaPedida) return;
+  const sem = +lim.semana > 0 && s.usage.week != null && s.usage.week >= +lim.semana, cin = +lim.cinco > 0 && s.usage.five != null && s.usage.five >= +lim.cinco;
+  if (!sem && !cin) return;
+  s.reservaPedida = Date.now();
+  const nome = NOME_MOTOR[m] || m, qual = sem ? `semanal em ${s.usage.week}% (reserva ${lim.semana}%)` : `de 5 h em ${s.usage.five}% (reserva ${lim.cinco}%)`;
+  s.items.push({ kind: 'app', text: `Reserva de uso do ${nome} atingida: ${qual}. Pedi o wrap-up.` });
+  sendMessage({ path }, `[Papayotron] Reserva de uso do ${nome} atingida: uso ${qual}, definida pelo usuário. Termine só o passo atual, sem começar nada novo e sem lançar agentes nesta conta; atualize o kanban, a Intel e escreva o relatório em lore/sessoes/, e pare.`, { app: true });
+}
 export const fiveGuard = () => { const v = String(app.settings.five_guard || '90'); return v === 'off' ? null : +v; };
 const hhmm = (secs) => secs ? new Date(secs * 1000).toLocaleString('pt-BR', { weekday: 'short', hour: '2-digit', minute: '2-digit' }) : '?';
 async function savePause(path) { const s = st(path); await writeJson(P(path, 'pausa.json'), s.pause || { pendente: false }); }
@@ -257,7 +316,7 @@ async function tryResume(path, force = false) {
   s.resuming = true;
   try {
     let five = null, week = null;
-    try { const r = await call('usage_probe'); s.usage = usageFrom(r.unifiedWindows); five = s.usage.five; week = s.usage.week; } catch { }
+    try { await medirUso(path); five = s.usage.five; week = s.usage.week; } catch { }
     const g = fiveGuard() ?? 100;
     if (!force && five != null && (five >= g - 5 || week >= 99)) { // ainda sem folga: tenta de novo daqui a 10 min
       pz.resetAt = Math.max(s.usage.fiveReset || 0, Math.floor(Date.now() / 1000) + 600); await savePause(path); return;
@@ -288,7 +347,7 @@ async function saveChat(path) {
 async function loadState(p) {
   const s = st(p.path); if (s.loaded) return s; s.loaded = true;
   s.items = (await readJson(P(p.path, 'chat.json'), [])).map(i => ({ ...i, final: true, done: true }));
-  const sess = await readJson(P(p.path, 'sessao.json'), null); if (sess) { s.sessionId = sess.session_id; s.model = sess.model; }
+  const sess = await readJson(P(p.path, 'sessao.json'), null); if (sess) { s.sessionId = sess.session_id; s.model = sess.model; s.sessEngine = sess.engine || 'claude'; s.porMotor = sess.por_motor || { [s.sessEngine]: { session_id: sess.session_id, model: sess.model } }; }
   try { s.ctx = +localStorage.getItem('ctx:' + p.path) || 0; } catch { }
   const rd = await readJson(P(p.path, 'rodadas.json'), { atual: null, historico: [] }); s.round = rd.atual; s.rounds = rd;
   const pz = await readJson(P(p.path, 'pausa.json'), null); if (pz?.pendente) s.pause = pz;
@@ -306,12 +365,22 @@ export async function startSession(p, { fresh = false, restart = false } = {}) {
   try { await doStart(p, s, fresh); } finally { s.starting = null; done(); }
 }
 async function doStart(p, s, fresh) {
-  const model = localStorage.getItem('model:' + p.path) || app.settings.default_model || 'claude-opus-5-5';
-  const effort = localStorage.getItem('effort:' + p.path) || '';
+  const engine = motorDe(p.path);
+  if (engine !== 'claude') await carregarListasMotor();
+  const model = modeloDe(p.path, engine);
+  const effort = localStorage.getItem(kEsforco(p.path, engine)) || '';
+  // Trocou de IA: retoma a última conversa daquela IA neste projeto (ou abre uma nova).
+  const trocou = (s.sessEngine || 'claude') !== engine;
+  if (trocou) { s.sessionId = fresh ? null : s.porMotor?.[engine]?.session_id || null; if (!s.sessionId) fresh = true; }
   try {
-    s.gen = await call('claude_start', { project: p.path, model, effort, resume: fresh ? null : s.sessionId });
+    s.gen = await call('claude_start', { project: p.path, model, effort, resume: fresh ? null : s.sessionId, engine });
+    s.sessEngine = engine;
     if (fresh || !s.sessionId) { s.ctx = 0; saveCtx(p.path); }
-    s.alive = true; s.items.push({ kind: 'sys', text: `${fresh || !s.sessionId ? 'Nova sessão' : 'Sessão retomada'} · ${MODELS.find(m => m[0] === model)?.[1] || model}` });
+    const nomeModelo = (listasMotor[engine] || MODELS).find(m => m[0] === model)?.[1] || model;
+    s.alive = true; s.items.push({ kind: 'sys', text: `${fresh || !s.sessionId ? 'Nova sessão' : 'Sessão retomada'} · ${engine === 'claude' ? '' : NOME_MOTOR[engine] + ' · '}${nomeModelo}${trocou ? (fresh ? ' (IA trocada: conversa nova; a memória do projeto continua em intel/ e no kanban)' : ' (IA trocada: voltei à última conversa dela neste projeto)') : ''}` });
+    if (engine !== 'claude' && fresh) s.items.push({ kind: 'app', text: `${NOME_MOTOR[engine]} é a IA principal. O orçamento da rodada e a pausa de 5 h passam a medir o uso da conta dele; a reserva de uso fica em Ajustes › Modelos › Limites por IA.` });
+    // O quadro de uso mostrava a conta da IA anterior: mede a da IA atual.
+    if ((s.usage?.motor || 'claude') !== engine) medirUso(p.path).then(() => { checkBudget(p.path); touch(p.path); }).catch(() => { });
   } catch (e) { toast(String(e), 'bad'); }
   touch(p.path);
 }
@@ -331,7 +400,13 @@ export async function sendMessage(p, text, opts = {}) {
 async function checkBudget(path) {
   const s = st(path), r = s.round;
   if (!r || r.wrapSent || s.usage.week == null) return;
-  if (r.base == null) { r.base = s.usage.week; await saveRound(path); }
+  if (r.base == null) { r.base = s.usage.week; r.motor = s.usage.motor || 'claude'; await saveRound(path); }
+  // A IA principal mudou no meio da rodada: o início foi medido em outra conta, então o orçamento recomeça nesta.
+  const um = s.usage.motor || 'claude';
+  if ((r.motor || 'claude') !== um) {
+    s.items.push({ kind: 'app', text: `Orçamento da rodada R${r.n} agora mede a conta do ${um === 'claude' ? 'Claude' : NOME_MOTOR[um] || um} (a IA principal mudou): começa em ${s.usage.week}%, com ${r.budget} pontos.` });
+    r.base = s.usage.week; r.motor = um; r.wrapSent = false; await saveRound(path);
+  }
   if (s.usage.week >= r.base + r.budget - 1) {
     r.wrapSent = true; await saveRound(path);
     s.items.push({ kind: 'app', text: `Orçamento da rodada atingido (${s.usage.week}% de ${r.base + r.budget}%). Wrap-up pedido.` });
@@ -345,9 +420,9 @@ async function saveRound(path) {
 
 // ---------------------------------------------------------------- skills reforçadas na rodada
 // Núcleo do Papayotron: aparecem primeiro. As quatro primeiras vêm marcadas na primeira rodada.
-const SK_PADRAO = ['game-protocol-papayotron', 'criar-jogo', 'gerando-assets-de-jogo', 'assets-e-cenas-3d'];
+const SK_PADRAO = ['game-protocol-papayotron', 'criar-jogo', 'assets-e-cenas-3d', 'gerando-assets-papayotron'];
 // Skills que vêm com o app (kit em skills/, instaladas em ~/.claude/skills na primeira abertura).
-const SK_NUCLEO = [...SK_PADRAO, 'criacao-de-modelos-detalhados', 'blender-para-jogos', 'sprites-2d-de-video', 'animacao-a-partir-de-video',
+const SK_NUCLEO = [...SK_PADRAO, 'gerando-assets-de-jogo', 'criacao-de-modelos-detalhados', 'blender-para-jogos', 'sprites-2d-de-video', 'animacao-a-partir-de-video',
   'cartoony-rendering', 'devilmaycry-like', 'revisoes-de-estudio', 'desenvolvedor-de-ideias-de-jogo', 'openrouter', 'novelai'];
 const SK_GRUPOS = [['nucleo', 'Núcleo do Papayotron'], ['sincronizada', 'Sincronizadas com o Claude'], ['local', 'Pasta de skills do Claude'], ['plugin', 'Plugins']];
 let skillCache = null;
@@ -416,7 +491,7 @@ export async function roundLauncher(p) {
   const limpo = h('input', { type: 'checkbox', checked: o.limpo, disabled: s.running, onchange: e => o.limpo = e.target.checked });
   // Skills: começa com as da última rodada deste projeto (ou o núcleo, na primeira vez).
   const prev = s.round?.skills || [...(s.rounds?.historico || [])].reverse().find(r => r.skills)?.skills;
-  const chosen = new Set((prev || SK_PADRAO).map((x) => x === 'game-protocol' ? 'game-protocol-papayotron' : x));
+  const chosen = new Set((prev || SK_PADRAO).map((x) => x === 'game-protocol' ? 'game-protocol-papayotron' : x === 'gerando-assets-de-jogo' ? 'gerando-assets-papayotron' : x));
   modal('Iniciar rodada', h('div', null,
     h('label.row', { style: { gap: '8px', marginBottom: '12px', alignItems: 'flex-start' } }, limpo, h('span', null, h('b', null, 'Começar com conversa limpa (recomendado)'),
       h('span.dim', { style: { display: 'block', fontSize: '12.5px' } }, s.running ? 'A IA está trabalhando agora, então a rodada entra na fila desta conversa.'
@@ -447,32 +522,36 @@ export async function beginRound(p, cfg) {
   if (s.round && +s.round.n !== n) s.rounds.historico.push(s.round);
   s.rounds.historico = s.rounds.historico.filter(r => +r.n < n); // refazer a R5 apaga a R5 incompleta e o que veio depois
   let base = null;
-  try { const r = await call('usage_probe'); s.usage = usageFrom(r.unifiedWindows); base = s.usage.week; } catch { }
+  s.reservaPedida = null;
+  try { await medirUso(p.path); base = s.usage.week; } catch { }
   const skills = cfg.skills || [];
   const nome = cfg.intensidade === 'Agressiva' ? `${cfg.modo} Agressiva` : cfg.modo;
   // Foto do projeto antes de a rodada mexer em qualquer coisa (aba Histórico).
   await autoSnap(p.path, `Início da R${n} · ${nome} ${cfg.nivel}`);
-  s.round = { n, modo: cfg.modo, intensidade: cfg.intensidade, nivel: cfg.nivel, budget: cfg.budget, base, wrapSent: false, inicio: new Date().toISOString(), skills, maratona: !!cfg.maratona };
+  s.round = { n, modo: cfg.modo, intensidade: cfg.intensidade, nivel: cfg.nivel, budget: cfg.budget, base, motor: s.usage.motor || 'claude', wrapSent: false, inicio: new Date().toISOString(), skills, maratona: !!cfg.maratona };
   // Grava antes de abrir a sessão: o claude_start põe este arquivo no prompt de sistema.
   if (!skillCache && skills.length) { try { skillCache = await call('list_skills'); } catch { } }
   await call('write_text', { path: P(p.path, 'skills-rodada.md'), content: skills.length ? skillsBlock(skills, n) : '' });
   // Ajustes › Modelos: quem faz cada papel neste modo (também vai para o prompt de sistema).
-  const mr = modelosRodada(cfg.modo, cfg.nivel);
+  const mr = modelosRodada(cfg.modo, cfg.nivel, motorDe(p.path));
   await call('write_text', { path: P(p.path, 'modelos-rodada.md'), content: mr.doc });
   // Orquestrador Claude: a sessão da rodada abre nesse modelo. A escolha do usuário fica guardada e volta
   // quando uma rodada seguinte não define orquestrador.
-  const kM = 'model:' + p.path, kE = 'effort:' + p.path, antes = localStorage.getItem(kM) + '|' + localStorage.getItem(kE);
+  const kEng = 'engine:' + p.path, foto = () => [motorDe(p.path), localStorage.getItem(kModelo(p.path)), localStorage.getItem(kEsforco(p.path))].join('|');
+  const antes = foto();
   if (mr.orq) {
-    if (localStorage.getItem('orq-guardado:' + p.path) == null) localStorage.setItem('orq-guardado:' + p.path, JSON.stringify([localStorage.getItem(kM), localStorage.getItem(kE)]));
-    localStorage.setItem(kM, mr.orq.modelo);
-    if (mr.orq.esforco) localStorage.setItem(kE, mr.orq.esforco);
+    if (localStorage.getItem('orq-guardado:' + p.path) == null) localStorage.setItem('orq-guardado:' + p.path, JSON.stringify([localStorage.getItem(kModelo(p.path)), localStorage.getItem(kEsforco(p.path)), localStorage.getItem(kEng)]));
+    localStorage.setItem(kEng, mr.orq.cli);
+    localStorage.setItem(kModelo(p.path, mr.orq.cli), mr.orq.modelo);
+    if (mr.orq.esforco) localStorage.setItem(kEsforco(p.path, mr.orq.cli), mr.orq.esforco);
   } else if (localStorage.getItem('orq-guardado:' + p.path) != null) {
-    const [m0, e0] = JSON.parse(localStorage.getItem('orq-guardado:' + p.path));
-    m0 == null ? localStorage.removeItem(kM) : localStorage.setItem(kM, m0);
-    e0 == null ? localStorage.removeItem(kE) : localStorage.setItem(kE, e0);
+    const [m0, e0, g0] = JSON.parse(localStorage.getItem('orq-guardado:' + p.path));
+    g0 == null ? localStorage.removeItem(kEng) : localStorage.setItem(kEng, g0);
+    m0 == null ? localStorage.removeItem(kModelo(p.path)) : localStorage.setItem(kModelo(p.path), m0);
+    e0 == null ? localStorage.removeItem(kEsforco(p.path)) : localStorage.setItem(kEsforco(p.path), e0);
     localStorage.removeItem('orq-guardado:' + p.path);
   }
-  const mudouModelo = antes !== localStorage.getItem(kM) + '|' + localStorage.getItem(kE);
+  const mudouModelo = antes !== foto();
   await saveRound(p.path);
   if (limpo && !s.running) { s.sessionId = null; await startSession(p, { fresh: true }); }
   // Conversa mantida e parada: reabre (mesma conversa) para pegar o modelo e o prompt de sistema desta rodada.
@@ -516,7 +595,7 @@ async function maratonaTick(path) {
     if (Date.now() - ultima < (+m.intervalo || 0) * 60e3) return;
     const antes = podeComecar({ ativa: m.ativa, fila: m.fila, uso: null, limite: null, agora, pausas: m.pausas });
     if (!antes.ok && !antes.fim) { s.marEspera = antes.motivo; return; }
-    let uso = null; try { const r = await call('usage_probe'); s.usage = usageFrom(r.unifiedWindows); uso = s.usage.week; } catch { }
+    let uso = null; try { await medirUso(path); uso = s.usage.week; } catch { }
     const pode = podeComecar({ ativa: m.ativa, fila: m.fila, uso, limite: +m.limite || null, agora, pausas: m.pausas });
     if (!pode.ok) {
       if (pode.fim) { m.ativa = false; await saveMaratona(path, m); s.items.push({ kind: 'app', text: `Maratona encerrada: ${pode.motivo}. ${m.feitas.length} rodada(s) feitas.` }); touch(path); }
@@ -585,12 +664,24 @@ export async function chatView(p) {
   };
   ta.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } });
 
-  const model = select(MODELS, localStorage.getItem('model:' + p.path) || app.settings.default_model || 'claude-opus-5-5', v => { localStorage.setItem('model:' + p.path, v); if (s.alive) startSession(p, { restart: true }); });
-  const effort = select(EFFORTS, localStorage.getItem('effort:' + p.path) || '', v => { localStorage.setItem('effort:' + p.path, v); if (s.alive) startSession(p, { restart: true }); });
+  const eng = motorDe(p.path);
+  const reabrir = () => { if (s.alive && !s.running) startSession(p, { restart: true }); else if (s.running) toast('Vale a partir da próxima sessão (a IA está trabalhando agora). Interrompa e mande uma mensagem para trocar já.'); };
+  const motor = select(MOTORES, eng, v => { localStorage.setItem('engine:' + p.path, v); paintBar(); carregarListasMotor().then(paintBar); reabrir(); });
+  motor.title = 'IA principal: quem conversa com você neste chat e chama os agentes';
+  const modelSlot = h('span.row', { style: { gap: '6px' } });
+  const paintBar = () => {
+    const m = motorDe(p.path), lista = listasMotor[m]?.length ? listasMotor[m] : [[modeloDe(p.path, m), modeloDe(p.path, m)]];
+    let atual = modeloDe(p.path, m); if (!lista.some(x => x[0] === atual)) lista.unshift([atual, atual]);
+    const model = select(lista, atual, v => { localStorage.setItem(kModelo(p.path, m), v); if (m === 'codex') localStorage.removeItem(kEsforco(p.path, m)); paintBar(); reabrir(); });
+    const effort = select(esforcosDe(m, atual), localStorage.getItem(kEsforco(p.path, m)) || '', v => { localStorage.setItem(kEsforco(p.path, m), v); reabrir(); });
+    clear(modelSlot).append(model, effort);
+  };
+  paintBar();
+  if (eng !== 'claude') carregarListasMotor().then(paintBar);
   const status = h('span.pill');
-  const bar = h('div.chatbar', null, model, effort, status, h('div.grow'),
+  const bar = h('div.chatbar', null, motor, modelSlot, status, h('div.grow'),
     h('button.btn.small', { title: 'Interrompe o passo atual (como Esc no Claude Code)', onclick: () => call('claude_interrupt', { project: p.path }).catch(e => toast(String(e), 'bad')) }, icon('stop', 14), 'Interromper'),
-    h('button.btn.small', { onclick: () => { if (confirm('Começar uma conversa nova? A atual fica salva no histórico do Claude Code.')) { s.sessionId = null; startSession(p, { fresh: true }); } } }, 'Nova conversa'),
+    h('button.btn.small', { onclick: () => { if (confirm('Começar uma conversa nova? A atual fica salva no histórico da IA.')) { s.sessionId = null; if (s.porMotor) delete s.porMotor[motorDe(p.path)]; startSession(p, { fresh: true }); } } }, 'Nova conversa'),
     h('button.btn.small' + (s.mar?.ativa ? '.on' : ''), { title: 'Várias rodadas seguidas, com limite de uso e horários de pausa', onclick: () => maratonaDialog(p) }, icon('repeat', 14), s.mar?.ativa ? `Maratona · ${s.mar.fila.length} na fila` : 'Maratona'),
     h('button.btn.small.primary', { onclick: () => roundLauncher(p) }, icon('round', 14), 'Nova rodada'));
 
@@ -652,9 +743,10 @@ export async function chatView(p) {
     // orçamento
     const u = s.usage.week;
     if (r || u != null) {
-      const lim = r && r.base != null ? r.base + r.budget : null;
-      const used = r && r.base != null && u != null ? u - r.base : null;
-      side.append(h('div', null, h('h4', null, 'Uso semanal'),
+      const mesma = r && (r.motor || 'claude') === (s.usage.motor || 'claude'); // base medida na mesma conta
+      const lim = mesma && r.base != null ? r.base + r.budget : null;
+      const used = mesma && r.base != null && u != null ? u - r.base : null;
+      side.append(h('div', null, h('h4', null, 'Uso semanal' + (s.usage.motor && s.usage.motor !== 'claude' ? ' · ' + (NOME_MOTOR[s.usage.motor] || s.usage.motor) : '')),
         h('div.row', null, h('span.big', null, u != null ? u + '%' : '—'), lim ? h('span.muted', null, `limite da rodada ${lim}%`) : null),
         h('div.meter', null, h('i', { style: { width: (u || 0) + '%', background: lim && u >= lim - 1 ? 'var(--warn)' : '' } }), lim ? h('b', { style: { left: lim + '%' } }) : null),
         h('div.dim', { style: { marginTop: '5px', fontSize: '12px' } }, used != null ? `Rodada usou ${used} de ${r.budget} pontos${r.wrapSent ? ' · wrap-up pedido' : ''}` : (s.usage.weekReset ? `reseta ${hhmm(s.usage.weekReset)}` : ''))));
@@ -662,7 +754,7 @@ export async function chatView(p) {
     // limite de 5 h: barra, horário do reset, ponto da pausa segura e estado da pausa
     const f5 = s.usage.five, g5 = fiveGuard();
     if (f5 != null || s.pause) {
-      const box5 = h('div', null, h('h4', null, 'Limite de 5 h'),
+      const box5 = h('div', null, h('h4', null, 'Limite de 5 h' + (s.usage.motor && s.usage.motor !== 'claude' ? ' · ' + (NOME_MOTOR[s.usage.motor] || s.usage.motor) : '')),
         h('div.row', null, h('span.big', null, f5 != null ? f5 + '%' : '—'), h('span.muted', null, s.usage.fiveReset ? `reseta ${hhmm(s.usage.fiveReset)}` : '')),
         h('div.meter', null, h('i', { style: { width: (f5 || 0) + '%', background: g5 && f5 >= g5 - 5 ? 'var(--warn)' : '' } }), g5 ? h('b', { style: { left: g5 + '%' } }) : null),
         h('div.dim', { style: { marginTop: '5px', fontSize: '12px' } }, g5 ? `Pausa segura em ${g5}%; ${app.settings.resume_off ? 'retomada manual' : 'retoma sozinho depois do reset'}.` : 'Vigia do limite de 5 h desligado (Ajustes).'));
@@ -679,12 +771,18 @@ export async function chatView(p) {
     if (s.ctx) {
       // O CLI condensa ~33 mil antes da janela (reserva da resposta): 200 mil → 167 mil (medido).
       const auto = (app.settings.compact_window || '').toLowerCase() === 'auto';
-      const win = auto ? compactWindow() : compactWindow() - 33e3, pc = Math.min(100, Math.round(s.ctx / win * 100));
+      // Codex/Antigravity mandam a janela e o ponto de condensação deles (papayotron_ctx).
+      const ci = s.ctxInfo && s.ctxInfo.engine === motorDe(p.path) ? s.ctxInfo : null;
+      const nomeIA = ci ? (NOME_MOTOR[ci.engine] || ci.engine) : 'Claude';
+      const win = ci ? (ci.condensaEm || ci.janela || compactWindow()) : auto ? compactWindow() : compactWindow() - 33e3, pc = Math.min(100, Math.round(s.ctx / win * 100));
+      const onde = ci
+        ? (ci.condensaEm ? `condensa sozinho em ~${fmtK(ci.condensaEm)}` : `condensa no ponto automático do ${nomeIA}${ci.janela ? ` (janela de ${fmtK(ci.janela)})` : ''}`)
+        : auto ? 'condensa no ponto automático do Claude' : `condensa sozinho em ~${fmtK(win)}`;
       side.append(h('div', null, h('h4', null, 'Contexto da conversa'),
-        h('div.row', null, h('span.big', null, fmtK(s.ctx)), h('span.muted', null, auto ? 'condensa no ponto automático do Claude' : `condensa sozinho em ~${fmtK(win)}`)),
+        h('div.row', null, h('span.big', null, fmtK(s.ctx)), h('span.muted', null, onde)),
         h('div.meter', null, h('i', { style: { width: pc + '%', background: pc >= 75 ? 'var(--warn)' : '' } })),
         h('div.row', { style: { marginTop: '6px' } },
-          h('button.btn.small', { title: 'Resume a conversa (como /compact no Claude Code). Se ela estiver trabalhando, entra na fila.', onclick: () => sendMessage(p, '/compact', { app: true }) }, 'Condensar agora'),
+          h('button.btn.small', { title: `Resume a conversa com o /compact do ${ci ? nomeIA : 'Claude Code'}. Se ela estiver trabalhando, entra na fila.`, onclick: () => sendMessage(p, '/compact', { app: true }) }, 'Condensar agora'),
           h('span.dim', { style: { fontSize: '12px' } }, 'Cada passo relê isso tudo.'))));
     }
     // agentes
