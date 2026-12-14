@@ -1,5 +1,5 @@
 import { marked } from 'marked';
-import { modelosRodada } from '../modelos.js';
+import { modelosRodada, perfisDe, perfilPorId } from '../modelos.js';
 import { call, on, join, fileUrl, resolve, basename, fileToB64 } from '../api.js';
 import { h, clear, icon, modal, toast, field, select } from '../ui.js';
 import { app } from '../main.js';
@@ -482,7 +482,15 @@ export async function roundLauncher(p) {
   const o = { modo: 'Polimento', intensidade: 'Normal', nivel: 'Master', budget: 5, obs: '', n: last + 1 };
   // O número é editável: se uma rodada parou no meio (limite de 5 h etc.), o usuário corrige aqui.
   const num = h('input', { type: 'number', min: 1, value: o.n, style: { width: '90px' }, oninput: e => o.n = Math.max(1, Math.round(+e.target.value) || 1) });
-  const seg = (opts, key) => { const box = h('div.seg'); const paint = () => clear(box).append(...opts.map(v => h('button' + (o[key] === v ? '.on' : ''), { onclick: () => { o[key] = v; paint(); } }, v))); paint(); return box; };
+  const seg = (opts, key, depois) => { const box = h('div.seg'); const paint = () => clear(box).append(...opts.map(v => h('button' + (o[key] === v ? '.on' : ''), { onclick: () => { o[key] = v; paint(); depois?.(); } }, v))); paint(); return box; };
+  // Níveis do protocolo e perfis próprios do modo (o perfil roda com as regras do nível base dele).
+  const nivelBox = h('div.seg');
+  const paintNivel = () => {
+    const pfs = perfisDe(o.modo); if (o.perfil && !pfs.some(p => p.id === o.perfil)) o.perfil = null;
+    clear(nivelBox).append(...NIVEIS.map(v => h('button' + (!o.perfil && o.nivel === v ? '.on' : ''), { onclick: () => { o.nivel = v; o.perfil = null; paintNivel(); } }, v)),
+      ...pfs.map(p => h('button' + (o.perfil === p.id ? '.on' : ''), { title: `Regras do nível ${p.base}`, onclick: () => { o.perfil = p.id; o.nivel = p.base; paintNivel(); } }, '★ ' + p.nome)));
+  };
+  paintNivel();
   const budget = h('input', { type: 'number', min: 1, max: 100, value: o.budget, style: { width: '90px' }, oninput: e => o.budget = +e.target.value });
   const obs = h('textarea', { rows: 3, placeholder: 'Foco, pedidos, o que evitar… (opcional)', style: { width: '100%' }, oninput: e => o.obs = e.target.value });
   const now = h('span.muted', null, s.usage.week != null ? `Uso semanal agora: ${s.usage.week}%` : 'Uso semanal: medido ao iniciar');
@@ -497,16 +505,16 @@ export async function roundLauncher(p) {
       h('span.dim', { style: { display: 'block', fontSize: '12.5px' } }, s.running ? 'A IA está trabalhando agora, então a rodada entra na fila desta conversa.'
         : `A IA relê kanban, Intel e o último relatório em vez de carregar ${s.ctx ? fmtK(s.ctx) + ' tokens de' : 'toda a'} conversa anterior. É o que mantém o custo baixo rodada após rodada.`))),
     field('Número da rodada', h('div.row', null, num, h('span.muted', null, last ? `A última registrada foi R${last}. Se ela parou no meio, repita o número.` : 'Primeira rodada registrada no app. Se o projeto já teve rodadas antes, ponha o número certo.'))),
-    field('Modo', seg(['Complexidade', 'Polimento', 'Expansão'], 'modo')),
+    field('Modo', seg(['Complexidade', 'Polimento', 'Expansão'], 'modo', () => paintNivel())),
     field('Intensidade', seg(['Normal', 'Agressiva'], 'intensidade')),
-    field('Nível', seg(NIVEIS, 'nivel')),
+    field('Nível ou perfil próprio (★, de Ajustes › Modelos)', nivelBox),
     field('Orçamento (% do uso semanal para esta rodada)', h('div.row', null, budget, now)),
     field('Observações', obs),
     h('div.field', null, h('span', null, 'Skills para a IA reforçar nesta rodada (ela abre cada uma antes de planejar e considera usar)'), skillPicker(chosen)),
     h('p.dim', null, 'O Papayotron mede o uso semanal no início e pede o wrap-up 1 ponto antes de estourar o orçamento. Nada espera por você: o kanban e os seus comentários são lidos no início da rodada.')),
     [{ label: 'Pôr na fila da maratona', run: async () => {
       const m = await loadMaratona(p.path);
-      m.fila.push({ modo: o.modo, intensidade: o.intensidade, nivel: o.nivel, budget: o.budget, obs: o.obs, skills: [...chosen] });
+      m.fila.push({ modo: o.modo, intensidade: o.intensidade, nivel: o.nivel, perfil: o.perfil || null, perfilNome: o.perfil ? perfilPorId(o.perfil)?.nome : undefined, budget: o.budget, obs: o.obs, skills: [...chosen] });
       await saveMaratona(p.path, m); touch(p.path);
       toast(`Na fila da maratona (${m.fila.length}). Abra "Maratona" para configurar limites e horários e começar.`, 'ok');
     } }, { label: 'Iniciar rodada', primary: true, run: async () => {
@@ -526,14 +534,19 @@ export async function beginRound(p, cfg) {
   try { await medirUso(p.path); base = s.usage.week; } catch { }
   const skills = cfg.skills || [];
   const nome = cfg.intensidade === 'Agressiva' ? `${cfg.modo} Agressiva` : cfg.modo;
+  // Perfil próprio: roda com as regras do nível base; se foi apagado (maratona antiga), cai no nível.
+  let pf = cfg.perfil ? perfilPorId(cfg.perfil) : null;
+  if (cfg.perfil && !pf) s.items.push({ kind: 'app', text: `O perfil "${cfg.perfilNome || cfg.perfil}" não existe mais em Ajustes › Modelos: esta rodada usa o nível ${cfg.nivel} normal.` });
+  if (pf) cfg = { ...cfg, nivel: pf.base };
+  const rotulo = pf ? `${cfg.nivel} · ★ ${pf.nome}` : cfg.nivel;
   // Foto do projeto antes de a rodada mexer em qualquer coisa (aba Histórico).
-  await autoSnap(p.path, `Início da R${n} · ${nome} ${cfg.nivel}`);
-  s.round = { n, modo: cfg.modo, intensidade: cfg.intensidade, nivel: cfg.nivel, budget: cfg.budget, base, motor: s.usage.motor || 'claude', wrapSent: false, inicio: new Date().toISOString(), skills, maratona: !!cfg.maratona };
+  await autoSnap(p.path, `Início da R${n} · ${nome} ${rotulo}`);
+  s.round = { n, modo: cfg.modo, intensidade: cfg.intensidade, nivel: cfg.nivel, perfil: pf ? { id: pf.id, nome: pf.nome } : null, budget: cfg.budget, base, motor: s.usage.motor || 'claude', wrapSent: false, inicio: new Date().toISOString(), skills, maratona: !!cfg.maratona };
   // Grava antes de abrir a sessão: o claude_start põe este arquivo no prompt de sistema.
   if (!skillCache && skills.length) { try { skillCache = await call('list_skills'); } catch { } }
   await call('write_text', { path: P(p.path, 'skills-rodada.md'), content: skills.length ? skillsBlock(skills, n) : '' });
   // Ajustes › Modelos: quem faz cada papel neste modo (também vai para o prompt de sistema).
-  const mr = modelosRodada(cfg.modo, cfg.nivel, motorDe(p.path));
+  const mr = modelosRodada(cfg.modo, cfg.nivel, motorDe(p.path), pf?.id || null);
   await call('write_text', { path: P(p.path, 'modelos-rodada.md'), content: mr.doc });
   // Orquestrador Claude: a sessão da rodada abre nesse modelo. A escolha do usuário fica guardada e volta
   // quando uma rodada seguinte não define orquestrador.
@@ -556,7 +569,7 @@ export async function beginRound(p, cfg) {
   if (limpo && !s.running) { s.sessionId = null; await startSession(p, { fresh: true }); }
   // Conversa mantida e parada: reabre (mesma conversa) para pegar o modelo e o prompt de sistema desta rodada.
   else if (!s.running && s.alive && (mudouModelo || mr.doc)) await startSession(p, { restart: true });
-  sendMessage(p, `Nova rodada R${n}. ${nome}: ${cfg.nivel}.\nO número R${n} foi definido pelo usuário: use exatamente ele no relatório, no histórico da Intel e nos cartões, mesmo que os arquivos indiquem outro (se a rodada anterior parou no meio, esta a substitui).\n${limpo && !s.running ? 'Conversa nova: leia a skill game-protocol-papayotron (o game-protocol com a versão do app) antes de planejar.' : 'Siga o game-protocol-papayotron (se ainda não leu nesta conversa, leia antes de planejar).'} Abra a resposta com a linha \`Rodada R${n} · níveis C/P/E · skills: …\`.${mr.doc ? ' Os modelos de cada papel nesta rodada estão em .papayotron/modelos-rodada.md: siga-os.' : ''} Orçamento: ${cfg.budget}% do uso semanal${base != null ? ` (início ${base}%)` : ''}; planeje por ele e não pergunte o orçamento. O Papayotron avisa quando for hora do wrap-up.\nComece lendo intel/indice.md, o relatório mais recente em lore/sessoes/ e o kanban: cartões do usuário primeiro, recusados nunca. Marque os cartões desta rodada com rodada: ${n}. Prints de acompanhamento: mostre no chat com ![](caminho), com 1 a 3 linhas do que funciona e do que preocupa (o app guarda na galeria R${String(n).padStart(2, '0')}).${cfg.maratona ? '\nEsta rodada faz parte de uma maratona: ao terminar, escreva o relatório em lore/sessoes/ e pare; o Papayotron começa a próxima.' : ''}${skills.length ? `\nSkills que eu marquei para esta rodada: ${skills.join(', ')}. Abra cada uma antes de planejar e use as que se aplicam (lista com descrições e caminhos em .papayotron/skills-rodada.md).` : ''}${cfg.obs ? '\nObservações do usuário: ' + cfg.obs : ''}`, { app: !!cfg.maratona });
+  sendMessage(p, `Nova rodada R${n}. ${nome}: ${cfg.nivel}${pf ? ` (perfil próprio "${pf.nome}": a equipe e a divisão do trabalho estão em .papayotron/modelos-rodada.md; as regras são as do ${cfg.nivel})` : ''}.\nO número R${n} foi definido pelo usuário: use exatamente ele no relatório, no histórico da Intel e nos cartões, mesmo que os arquivos indiquem outro (se a rodada anterior parou no meio, esta a substitui).\n${limpo && !s.running ? 'Conversa nova: leia a skill game-protocol-papayotron (o game-protocol com a versão do app) antes de planejar.' : 'Siga o game-protocol-papayotron (se ainda não leu nesta conversa, leia antes de planejar).'} Abra a resposta com a linha \`Rodada R${n} · níveis C/P/E · skills: …\`.${mr.doc ? ' Os modelos de cada papel nesta rodada estão em .papayotron/modelos-rodada.md: siga-os.' : ''} Orçamento: ${cfg.budget}% do uso semanal${base != null ? ` (início ${base}%)` : ''}; planeje por ele e não pergunte o orçamento. O Papayotron avisa quando for hora do wrap-up.\nComece lendo intel/indice.md, o relatório mais recente em lore/sessoes/ e o kanban: cartões do usuário primeiro, recusados nunca. Marque os cartões desta rodada com rodada: ${n}. Prints de acompanhamento: mostre no chat com ![](caminho), com 1 a 3 linhas do que funciona e do que preocupa (o app guarda na galeria R${String(n).padStart(2, '0')}).${cfg.maratona ? '\nEsta rodada faz parte de uma maratona: ao terminar, escreva o relatório em lore/sessoes/ e pare; o Papayotron começa a próxima.' : ''}${skills.length ? `\nSkills que eu marquei para esta rodada: ${skills.join(', ')}. Abra cada uma antes de planejar e use as que se aplicam (lista com descrições e caminhos em .papayotron/skills-rodada.md).` : ''}${cfg.obs ? '\nObservações do usuário: ' + cfg.obs : ''}`, { app: !!cfg.maratona });
 }
 
 // ---------------------------------------------------------------- maratona: várias rodadas seguidas
@@ -602,7 +615,7 @@ async function maratonaTick(path) {
       return;
     }
     const cfg = m.fila.shift(); await saveMaratona(path, m);
-    s.items.push({ kind: 'app', text: `Maratona: começando a próxima rodada (${cfg.modo} ${cfg.nivel}, ${cfg.budget}%). Restam ${m.fila.length} na fila.` }); touch(path);
+    s.items.push({ kind: 'app', text: `Maratona: começando a próxima rodada (${cfg.modo} ${cfg.perfilNome ? '★ ' + cfg.perfilNome : cfg.nivel}, ${cfg.budget}%). Restam ${m.fila.length} na fila.` }); touch(path);
     await beginRound({ path }, { ...cfg, limpo: true, maratona: true });
   } finally { s.marBusy = false; }
 }
@@ -611,7 +624,7 @@ export function maratonaDialog(p) {
   loadMaratona(p.path).then((m0) => {
     const m = JSON.parse(JSON.stringify(m0));
     const fila = h('div'), pausas = h('div');
-    const paintFila = () => clear(fila).append(...(m.fila.length ? m.fila.map((c, i) => h('div.row.marrow', null, h('b', null, `${i + 1}.`), `${c.modo}${c.intensidade === 'Agressiva' ? ' Agressiva' : ''} · ${c.nivel} · ${c.budget}%`, c.skills?.length ? h('span.dim', null, ` · ${c.skills.length} skills`) : null, h('div.grow'),
+    const paintFila = () => clear(fila).append(...(m.fila.length ? m.fila.map((c, i) => h('div.row.marrow', null, h('b', null, `${i + 1}.`), `${c.modo}${c.intensidade === 'Agressiva' ? ' Agressiva' : ''} · ${c.perfilNome ? '★ ' + c.perfilNome : c.nivel} · ${c.budget}%`, c.skills?.length ? h('span.dim', null, ` · ${c.skills.length} skills`) : null, h('div.grow'),
       i > 0 ? h('button.btn.small.ghost', { title: 'Subir', onclick: () => { [m.fila[i - 1], m.fila[i]] = [m.fila[i], m.fila[i - 1]]; paintFila(); } }, '↑') : null,
       h('button.btn.small.ghost', { title: 'Duplicar', onclick: () => { m.fila.splice(i + 1, 0, JSON.parse(JSON.stringify(c))); paintFila(); } }, '+1'),
       h('button.btn.small.ghost', { title: 'Tirar da fila', onclick: () => { m.fila.splice(i, 1); paintFila(); } }, '✕'))) : [h('p.dim', null, 'Fila vazia. Use "Nova rodada" → "Pôr na fila da maratona" para montar as rodadas.')]));
@@ -729,7 +742,7 @@ export async function chatView(p) {
     const cards = s.cards.filter(c => r && String(c.rodada) === String(r.n) && c.status !== 'recusado');
     const done = cards.filter(c => c.status === 'feito').length;
     const pct = cards.length ? Math.round(done / cards.length * 100) : 0;
-    side.append(h('div', null, h('h4', null, r ? `Rodada R${r.n} · ${r.modo}${r.intensidade === 'Agressiva' ? ' Agressiva' : ''} · ${r.nivel}` : 'Sem rodada ativa'),
+    side.append(h('div', null, h('h4', null, r ? `Rodada R${r.n} · ${r.modo}${r.intensidade === 'Agressiva' ? ' Agressiva' : ''} · ${r.nivel}${r.perfil ? ' · ★ ' + r.perfil.nome : ''}` : 'Sem rodada ativa'),
       r ? h('div', null, h('div.big', null, `${pct}%`), h('div.meter', null, h('i', { style: { width: pct + '%' } })), h('div.dim', { style: { marginTop: '5px', fontSize: '12px' } }, `${done} de ${cards.length} cartões feitos · ${cards.filter(c => c.status === 'andamento').length} em andamento`))
         : h('p.dim', null, 'Clique em Nova rodada.')));
     // maratona

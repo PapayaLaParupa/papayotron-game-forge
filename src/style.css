@@ -384,3 +384,7 @@ pre.diff .hunk { color: var(--muted); display: block; margin-top: 8px; }
 .limgrid { display: grid; grid-template-columns: 150px 80px 140px 150px 160px 1fr; gap: 6px 10px; align-items: center; font-size: 13px; }
 .limgrid b { font-size: 12px; color: var(--muted, #9aa); font-weight: 600; }
 .limbloq { color: #f59e0b !important; }
+.modniv button.modpf { border-style: dashed; }
+.modniv button.modpf.on { border-style: solid; }
+.modag { display: flex; flex-direction: column; gap: 4px; padding: 6px 8px; border: 1px solid var(--line2); border-radius: 8px; background: var(--panel2); }
+.modperfil { padding: 10px 12px; margin-bottom: 8px; border: 1px solid var(--line2); border-radius: 10px; background: var(--panel2); }
