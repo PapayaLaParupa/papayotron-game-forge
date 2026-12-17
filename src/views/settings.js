@@ -143,7 +143,7 @@ export async function settingsView() {
         h('button.btn', { onclick: testar }, 'Testar'), st);
     })(),
     h('h3', { style: { margin: '22px 0 4px' } }, 'Crítico visual'),
-    h('p.dim', null, 'Quando a IA mostra prints no chat (eles vão para a Galeria da rodada), um segundo modelo compara com o moodboard e a especificação e abre cartões "Visual:" no kanban. Junta os prints que chegarem em 90 s e olha até 4 por vez. Gemini usa a cota da assinatura do Google (precisa do Gemini ligado acima); Claude usa a sua cota do Claude.'),
+    h('p.dim', null, 'Quando a IA mostra prints no chat (eles vão para a Galeria da rodada), um segundo modelo compara com o moodboard e a especificação e abre cartões "Visual:" no kanban. Junta os prints que chegarem em 90 s e olha até 4 por vez. Gemini usa a cota da assinatura do Google (precisa do Gemini ligado acima); Claude usa a sua cota do Claude. Para criticar imagens escolhidas por você: Galeria › Criticar, marque até 8 e clique em Criticar.'),
     (() => {
       const on = h('input', { type: 'checkbox', checked: !!s.critico_on });
       const av = h('input', { type: 'checkbox', checked: s.critico_avisar !== false });

@@ -13,6 +13,9 @@ export async function galleryView(p) {
   root.append(bar, grid);
   const base = join(p.path, '.papayotron', 'galeria');
   let grupos = [], filtro = localStorage.getItem('gal:' + p.path) || 'todas', comparar = false, sel = [];
+  // Escolher imagens para o crítico visual (modo próprio, separado do Comparar).
+  const MAX_CRIT = 8;
+  let marcar = false, crit = [];
 
   async function load() {
     const ents = await call('list_dir', { path: base, recursive: true }).catch(() => []) || [];
@@ -30,17 +33,32 @@ export async function galleryView(p) {
   function paint() {
     const chip = (id, nome, n) => h('button.btn.small' + (filtro === id ? '.primary' : ''), { onclick: () => { filtro = id; localStorage.setItem('gal:' + p.path, id); paint(); } }, nome, n != null ? h('span.dim', null, ' ' + n) : null);
     clear(bar).append(chip('todas', 'Todas'), ...grupos.map(g => chip(g.id, g.nome, g.list.length)), h('div.grow'),
-      h('button.btn.small' + (comparar ? '.primary' : ''), { title: 'Escolha 2 imagens para ver lado a lado', onclick: () => { comparar = !comparar; sel = []; paint(); } }, 'Comparar'),
-      h('button.btn.small', { title: 'Manda as imagens marcadas (ou as 4 mais novas) para o crítico visual', onclick: criticarAgora }, icon('spark', 13), 'Criticar'),
+      h('button.btn.small' + (comparar ? '.primary' : ''), { title: 'Escolha 2 imagens para ver lado a lado', onclick: () => { comparar = !comparar; marcar = false; sel = []; paint(); } }, 'Comparar'),
+      h('button.btn.small' + (marcar ? '.primary' : ''), { title: 'Escolha as imagens que o crítico visual vai olhar', onclick: () => { marcar = !marcar; comparar = false; crit = []; paint(); } }, icon('spark', 13), 'Criticar'),
       h('button.btn.small', { onclick: () => call('open_path', { path: base }).catch(() => toast('A galeria ainda está vazia.')) }, icon('folder', 13)));
     clear(grid);
     if (comparar) grid.append(h('p.dim.galhint', null, sel.length < 2 ? `Escolha ${2 - sel.length} imagem(ns) para comparar.` : ''));
+    if (marcar) {
+      const novas = grupos.filter(g => g.id !== 'relatorios').flatMap(g => g.list.map(e => e.path)).slice(0, 4);
+      grid.append(h('div.galcritbar', null,
+        h('span', null, crit.length ? `${crit.length} de até ${MAX_CRIT} marcada(s) para o crítico.` : `Clique nas imagens que o crítico visual deve olhar (até ${MAX_CRIT}).`),
+        h('div.grow'),
+        h('button.btn.small.primary', { disabled: !crit.length, onclick: () => criticarAgora(crit) }, icon('spark', 13), crit.length ? `Criticar ${crit.length}` : 'Criticar'),
+        h('button.btn.small', { disabled: !novas.length, title: 'Sem escolher: as 4 mais novas da galeria', onclick: () => criticarAgora(novas) }, 'As 4 mais novas'),
+        h('button.btn.small.ghost', { onclick: () => { marcar = false; crit = []; paint(); } }, 'Cancelar')));
+    }
     const vis = grupos.filter(g => filtro === 'todas' || g.id === filtro);
     if (!vis.length) grid.append(h('div.empty', null, h('h3', null, 'Galeria'), h('p', null, 'Os prints que a IA mostrar no chat durante as rodadas aparecem aqui, separados por rodada. Ela também pode salvar prints direto em .papayotron/galeria/R<n>/.')));
     for (const g of vis) {
       grid.append(h('h4.galhead', null, g.nome, h('span.dim', null, ` · ${g.list.length}`)));
-      grid.append(h('div.galrow', null, g.list.map(e => h('figure' + (sel.includes(e.path) ? '.on' : ''), {
+      grid.append(h('div.galrow', null, g.list.map(e => h('figure' + (sel.includes(e.path) || (marcar && crit.includes(e.path)) ? '.on' : ''), {
         title: e.path, onclick: () => {
+          if (marcar) {
+            if (crit.includes(e.path)) crit = crit.filter(x => x !== e.path);
+            else if (crit.length >= MAX_CRIT) return toast(`No máximo ${MAX_CRIT} imagens por crítica.`);
+            else crit = [...crit, e.path];
+            return paint();
+          }
           if (!comparar) return viewImage(e.path);
           sel = sel.includes(e.path) ? sel.filter(x => x !== e.path) : [...sel, e.path].slice(-2);
           if (sel.length === 2) return compare(sel[0], sel[1]);
@@ -65,10 +83,9 @@ export async function galleryView(p) {
       box));
     sel = []; paint();
   }
-  async function criticarAgora() {
-    const all = grupos.filter(g => g.id !== 'relatorios').flatMap(g => g.list.map(e => e.path));
-    const imgs = sel.length ? sel : all.slice(0, 4);
-    if (!imgs.length) return toast('Nenhum print na galeria.', 'bad');
+  async function criticarAgora(imgs) {
+    if (!imgs?.length) return toast('Nenhum print na galeria.', 'bad');
+    marcar = false; crit = []; paint();
     toast(`Crítico (${app.settings.critico_modelo || 'gemini-4-hydrogen-low'}) olhando ${imgs.length} imagem(ns)…`);
     try {
       const r = await criticar(p.path, imgs, { rodada: st(p.path).round?.n });

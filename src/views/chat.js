@@ -225,6 +225,7 @@ export function initClaudeEvents() {
       const lastUser = [...s.items].reverse().find(i => i.kind === 'user')?.text || '';
       autoSnap(project, `${s.round ? `R${s.round.n} · ` : ''}${lastUser.replace(/^\[Papayotron\]\s*/, '').replace(/\s+/g, ' ').slice(0, 90) || 'resposta da IA'}`);
       setTimeout(() => maratonaTick(project), 3000);
+      verificarRodadaCompleta(project);
       s.items.push({ kind: 'sys', text: `${e.subtype === 'success' ? 'Pronto' : e.subtype === 'error_during_execution' ? 'Interrompido' : 'Parou (' + e.subtype + ')'} · ${secs >= 60 ? Math.round(secs / 60) + ' min' : secs + ' s'} · ${e.num_turns || 0} passos` });
       saveChat(project);
     }
@@ -350,6 +351,8 @@ async function loadState(p) {
   const sess = await readJson(P(p.path, 'sessao.json'), null); if (sess) { s.sessionId = sess.session_id; s.model = sess.model; s.sessEngine = sess.engine || 'claude'; s.porMotor = sess.por_motor || { [s.sessEngine]: { session_id: sess.session_id, model: sess.model } }; }
   try { s.ctx = +localStorage.getItem('ctx:' + p.path) || 0; } catch { }
   const rd = await readJson(P(p.path, 'rodadas.json'), { atual: null, historico: [] }); s.round = rd.atual; s.rounds = rd;
+  // Rodada que já tinha relatório quando o projeto abriu: marca como completa sem festa (ela acabou antes).
+  if (s.round && !s.round.completa) verificarRodadaCompleta(p.path, true, true).catch(() => { });
   const pz = await readJson(P(p.path, 'pausa.json'), null); if (pz?.pendente) s.pause = pz;
   await loadMaratona(p.path);
   s.alive = await call('claude_running', { project: p.path });
@@ -397,9 +400,39 @@ export async function sendMessage(p, text, opts = {}) {
   try { await call('claude_send', { project: p.path, text: sent, images: imgs.length ? imgs : null }); } catch (e) { toast(String(e), 'bad'); s.running = false; }
   touch(p.path);
 }
+/** A IA entregou o relatório da rodada (R<n> em lore/sessoes, escrito depois do início)? Então a rodada está
+ *  completa: o orçamento dela para de vigiar (mensagens depois disso são tarefas avulsas, sem wrap-up automático)
+ *  e o app espera a próxima rodada. */
+async function verificarRodadaCompleta(path, mesmoTrabalhando = false, silencioso = false) {
+  const s = st(path), r = s.round;
+  if (!r) return false;
+  if (r.completa) return true;
+  if (s.running && !mesmoTrabalhando) return false;
+  let ents = []; try { ents = await call('list_dir', { path: join(path, 'lore', 'sessoes') }) || []; } catch { return false; }
+  if (!temRelatorio(ents, r.n, r.inicio ? Date.parse(r.inicio) : 0)) return false;
+  const usado = r.base != null && s.usage.week != null && (r.motor || 'claude') === (s.usage.motor || 'claude') ? s.usage.week - r.base : null;
+  r.completa = Date.now(); r.usado = usado; await saveRound(path);
+  if (silencioso) { touch(path); return true; }
+  s.items.push({ kind: 'feito', n: r.n, text: `${r.modo}${r.intensidade === 'Agressiva' ? ' Agressiva' : ''} · ${r.nivel}${r.perfil ? ' · ★ ' + r.perfil.nome : ''}${usado != null ? ` · usou ${usado} de ${r.budget} pontos` : ''}` });
+  saveChat(path); touch(path);
+  if (app.project?.path === path) confete();
+  return true;
+}
+/** Chuva de confete por ~3 s (só visual, some sozinha). */
+function confete() {
+  const box = h('div.confete'), cores = ['#2dd4bf', '#f59e0b', '#f43f5e', '#a78bfa', '#38bdf8', '#facc15', '#4ade80'];
+  for (let i = 0; i < 140; i++) {
+    const d = h('i'), x = Math.random() * 100, dur = 2.2 + Math.random() * 1.6, atraso = Math.random() * 0.6;
+    Object.assign(d.style, { left: x + 'vw', background: cores[i % cores.length], animationDuration: dur + 's', animationDelay: atraso + 's',
+      width: (6 + Math.random() * 6) + 'px', height: (8 + Math.random() * 8) + 'px' });
+    d.style.setProperty('--deriva', ((Math.random() - 0.5) * 30) + 'vw'); d.style.setProperty('--giro', (360 + Math.random() * 720) + 'deg');
+    box.append(d);
+  }
+  document.body.append(box); setTimeout(() => box.remove(), 4500);
+}
 async function checkBudget(path) {
   const s = st(path), r = s.round;
-  if (!r || r.wrapSent || s.usage.week == null) return;
+  if (!r || r.wrapSent || r.completa || s.usage.week == null) return;
   if (r.base == null) { r.base = s.usage.week; r.motor = s.usage.motor || 'claude'; await saveRound(path); }
   // A IA principal mudou no meio da rodada: o início foi medido em outra conta, então o orçamento recomeça nesta.
   const um = s.usage.motor || 'claude';
@@ -408,6 +441,9 @@ async function checkBudget(path) {
     r.base = s.usage.week; r.motor = um; r.wrapSent = false; await saveRound(path);
   }
   if (s.usage.week >= r.base + r.budget - 1) {
+    // O relatório da rodada já existe (a IA fechou antes do limite): a rodada está completa, sem wrap-up.
+    if (await verificarRodadaCompleta(path, true)) return;
+    if (r.wrapSent) return;
     r.wrapSent = true; await saveRound(path);
     s.items.push({ kind: 'app', text: `Orçamento da rodada atingido (${s.usage.week}% de ${r.base + r.budget}%). Wrap-up pedido.` });
     sendMessage({ path }, `[Papayotron] Orçamento da rodada R${r.n} atingido: uso semanal em ${s.usage.week}% (início ${r.base}%, orçamento ${r.budget}%). Faça o wrap-up agora: termine só o passo atual, sem começar nada novo; atualize o kanban (status e cartões P1/P2/P3 da próxima rodada), a Intel (índice e histórico) e escreva o relatório em lore/sessoes/.`, { app: true });
@@ -731,6 +767,7 @@ export async function chatView(p) {
       } else if (it.kind === 'img') log.append(h('div.imgstrip.tool', null, it.who ? h('span.dim', null, it.who) : null, it.paths.map(thumb))); else if (it.kind === 'tool') log.append(h('div.toolchip' + (it.done ? '.done' : ''), { title: it.label }, '› ' + it.label));
       else if (it.kind === 'agent') { const a = s.agents.get(it.id); if (a) log.append(h('div.toolchip', null, `◆ agente ${a.type}: ${a.desc}`)); }
       else if (it.kind === 'sys') log.append(h('div.msg.sys', null, it.text));
+      else if (it.kind === 'feito') log.append(h('div.rodfeita', null, h('b', null, `🎉 RODADA R${it.n} COMPLETADA`), h('span', null, it.text), h('span.dim', null, 'O orçamento desta rodada parou de contar. Pode pedir tarefas avulsas à vontade; a próxima rodada começa em "Nova rodada".')));
       else if (it.kind === 'app') log.append(h('div.msg.app', null, it.text));
     }
     if (atBottom) log.scrollTop = log.scrollHeight;
@@ -743,6 +780,7 @@ export async function chatView(p) {
     const done = cards.filter(c => c.status === 'feito').length;
     const pct = cards.length ? Math.round(done / cards.length * 100) : 0;
     side.append(h('div', null, h('h4', null, r ? `Rodada R${r.n} · ${r.modo}${r.intensidade === 'Agressiva' ? ' Agressiva' : ''} · ${r.nivel}${r.perfil ? ' · ★ ' + r.perfil.nome : ''}` : 'Sem rodada ativa'),
+      r?.completa ? h('div.rodok', null, '✓ Completa · aguardando a próxima rodada') : null,
       r ? h('div', null, h('div.big', null, `${pct}%`), h('div.meter', null, h('i', { style: { width: pct + '%' } })), h('div.dim', { style: { marginTop: '5px', fontSize: '12px' } }, `${done} de ${cards.length} cartões feitos · ${cards.filter(c => c.status === 'andamento').length} em andamento`))
         : h('p.dim', null, 'Clique em Nova rodada.')));
     // maratona
@@ -757,12 +795,12 @@ export async function chatView(p) {
     const u = s.usage.week;
     if (r || u != null) {
       const mesma = r && (r.motor || 'claude') === (s.usage.motor || 'claude'); // base medida na mesma conta
-      const lim = mesma && r.base != null ? r.base + r.budget : null;
-      const used = mesma && r.base != null && u != null ? u - r.base : null;
+      const lim = mesma && r.base != null && !r.completa ? r.base + r.budget : null;
+      const used = r?.completa ? (r.usado ?? null) : mesma && r.base != null && u != null ? u - r.base : null; // completa: congela no fim
       side.append(h('div', null, h('h4', null, 'Uso semanal' + (s.usage.motor && s.usage.motor !== 'claude' ? ' · ' + (NOME_MOTOR[s.usage.motor] || s.usage.motor) : '')),
         h('div.row', null, h('span.big', null, u != null ? u + '%' : '—'), lim ? h('span.muted', null, `limite da rodada ${lim}%`) : null),
         h('div.meter', null, h('i', { style: { width: (u || 0) + '%', background: lim && u >= lim - 1 ? 'var(--warn)' : '' } }), lim ? h('b', { style: { left: lim + '%' } }) : null),
-        h('div.dim', { style: { marginTop: '5px', fontSize: '12px' } }, used != null ? `Rodada usou ${used} de ${r.budget} pontos${r.wrapSent ? ' · wrap-up pedido' : ''}` : (s.usage.weekReset ? `reseta ${hhmm(s.usage.weekReset)}` : ''))));
+        h('div.dim', { style: { marginTop: '5px', fontSize: '12px' } }, used != null ? `Rodada usou ${used} de ${r.budget} pontos${r.completa ? ' · completa (o uso depois não conta)' : r.wrapSent ? ' · wrap-up pedido' : ''}` : (s.usage.weekReset ? `reseta ${hhmm(s.usage.weekReset)}` : ''))));
     }
     // limite de 5 h: barra, horário do reset, ponto da pausa segura e estado da pausa
     const f5 = s.usage.five, g5 = fiveGuard();
