@@ -1073,7 +1073,7 @@ fn keep_awake(on: bool) {
 // sempre igual ao normal), senão a cópia embutida na compilação (para quem recebe o app sem a skill).
 const GP_EXTRA: &str = include_str!("../../docs/game-protocol-papayotron.md");
 /// Kit de skills do app (pasta skills/ do repositório): caminho "skill/arquivo" e conteúdo.
-const KIT_FILES: [(&str, &str); 44] = [
+const KIT_FILES: [(&str, &str); 49] = [
     ("animacao-a-partir-de-video/SKILL.md", include_str!("../../skills/animacao-a-partir-de-video/SKILL.md")),
     ("assets-e-cenas-3d/SKILL.md", include_str!("../../skills/assets-e-cenas-3d/SKILL.md")),
     ("assets-e-cenas-3d/references/fachada-modular.md", include_str!("../../skills/assets-e-cenas-3d/references/fachada-modular.md")),
@@ -1082,6 +1082,11 @@ const KIT_FILES: [(&str, &str); 44] = [
     ("assets-e-cenas-3d/scripts/dirt_mask.py", include_str!("../../skills/assets-e-cenas-3d/scripts/dirt_mask.py")),
     ("assets-e-cenas-3d/scripts/seamless.py", include_str!("../../skills/assets-e-cenas-3d/scripts/seamless.py")),
     ("blender-para-jogos/SKILL.md", include_str!("../../skills/blender-para-jogos/SKILL.md")),
+    ("brief-de-rodada/SKILL.md", include_str!("../../skills/brief-de-rodada/SKILL.md")),
+    ("brief-de-rodada/references/contestador.md", include_str!("../../skills/brief-de-rodada/references/contestador.md")),
+    ("brief-de-rodada/references/exemplos.md", include_str!("../../skills/brief-de-rodada/references/exemplos.md")),
+    ("brief-de-rodada/references/molde-brief.md", include_str!("../../skills/brief-de-rodada/references/molde-brief.md")),
+    ("brief-de-rodada/references/molde-revisao.md", include_str!("../../skills/brief-de-rodada/references/molde-revisao.md")),
     ("cartoony-rendering/SKILL.md", include_str!("../../skills/cartoony-rendering/SKILL.md")),
     ("cartoony-rendering/references/medicoes.md", include_str!("../../skills/cartoony-rendering/references/medicoes.md")),
     ("criacao-de-modelos-detalhados/SKILL.md", include_str!("../../skills/criacao-de-modelos-detalhados/SKILL.md")),

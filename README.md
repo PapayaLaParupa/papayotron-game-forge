@@ -52,6 +52,7 @@ Para o app parar de atualizar uma skill do kit, apague o `.papayotron-kit` de de
 | `sprites-2d-de-video` | Sprites 2D animados e VFX em flipbook a partir de vídeo. |
 | `cartoony-rendering` | Visual cartoon/cel shading com contraste de verdade. |
 | `revisoes-de-estudio` | Balanceamento, escopo, playtest, localização e publicação. |
+| `brief-de-rodada` | Como dirigir uma rodada para ela fechar: brief com tese, rastreio de cada pedido, números com fonte, objeção e revisão contra o gabarito. É a skill padrão da Estrutura da rodada. |
 | `openrouter`, `novelai` | Chamar essas APIs (opcionais). |
 
 ## Chaves de API

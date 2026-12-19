@@ -29,7 +29,7 @@ export const DIRETRIZ_PADRAO = [
   '- **Parada:** a rodada só termina com toda linha do rastreio feita, "NÃO AVALIADO: motivo" ou "fora: motivo", ou com o orçamento esgotado. "Achei suficiente" não vale.',
 ].join('\n');
 const NIVEIS_ORDEM = ['Normal', 'Médio', 'Alto', 'Máximo', 'Máximo+', 'Máximo++', 'Máximo+++', 'Legendary', 'Master', 'Master+', 'Studio'];
-export const ESTRUTURA_PADRAO = { ligada: true, aPartirDe: 'Alto', rastreio: true, brief: true, parada: true, cobrancas: 2, secoes: null, diretriz: null, skill: '' };
+export const ESTRUTURA_PADRAO = { ligada: true, aPartirDe: 'Alto', rastreio: true, brief: true, parada: true, cobrancas: 2, secoes: null, diretriz: null, skill: 'brief-de-rodada' };
 
 /** Configuração efetiva (o que o usuário mudou por cima do padrão). */
 export function estruturaCfg() {
