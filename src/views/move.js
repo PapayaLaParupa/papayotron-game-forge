@@ -96,3 +96,76 @@ async function relink(old, neu) {
   }
   forgetState(old);
 }
+
+// Duplicar: uma ou mais cópias do projeto, cada uma com nome e IA principal próprios (ex.: a mesma base
+// feita por Claude, ChatGPT e Antigravity). A cópia começa com chat novo e sem o histórico de versões.
+const IAS = [['', 'a mesma do original'], ['claude', 'Claude'], ['codex', 'ChatGPT (Codex)'], ['agy', 'Antigravity']];
+export function duplicateProjectDialog(p) {
+  const parent = dirname(p.path), folder = basename(p.path), titulo = p.meta?.titulo || folder;
+  const size = h('span.dim', null, 'calculando o tamanho…');
+  let stats = null;
+  call('dir_stats', { path: p.path }).then(r => { stats = r; size.textContent = `${gb(r.bytes)} · ${r.files.toLocaleString('pt-BR')} arquivos`; paintAviso(); });
+  const dest = h('input', { value: parent, style: { width: '100%' } });
+  const engOrig = localStorage.getItem('engine:' + p.path) || '';
+  let rows = [];
+  const lista = h('div', { style: { display: 'flex', flexDirection: 'column', gap: '6px', marginTop: '6px' } });
+  const aviso = h('div.dim', { style: { fontSize: '12px', marginTop: '4px' } });
+  const paintAviso = () => { aviso.textContent = stats ? `${rows.length} cópia(s) · cerca de ${gb(stats.bytes * rows.length)} no total.` : ''; };
+  const nova = (i) => ({ title: `${titulo} · ${i}`, folder: `${folder}-${i}`, engine: '' });
+  const qtd = h('input', { type: 'number', min: 1, max: 8, value: 1, style: { width: '70px' }, onchange: () => {
+    const n = Math.max(1, Math.min(8, +qtd.value || 1)); qtd.value = n;
+    while (rows.length < n) rows.push(nova(rows.length + 1)); rows.length = n; paint();
+  } });
+  function paint() {
+    clear(lista).append(...rows.map((r) => h('div.row', { style: { gap: '6px', flexWrap: 'wrap', alignItems: 'center' } },
+      h('input', { value: r.title, placeholder: 'Nome no app', style: { flex: '2', minWidth: '180px' }, oninput: (e) => { r.title = e.target.value; } }),
+      h('input', { value: r.folder, placeholder: 'Pasta', style: { flex: '1', minWidth: '140px' }, oninput: (e) => { r.folder = e.target.value; } }),
+      (() => { const s = h('select', { onchange: (e) => { r.engine = e.target.value; } }, ...IAS.map(([v, n]) => h('option', { value: v }, n))); s.value = r.engine; return s; })())));
+    paintAviso();
+  }
+  rows = [nova(1)]; paint();
+  const prog = h('div', { style: { display: 'none', marginTop: '12px' } });
+  const bar = h('i', { style: { width: '0%' } }), progText = h('div.dim', { style: { fontSize: '12px', marginTop: '5px' } });
+  prog.append(h('div.meter', null, bar), progText);
+  let busy = false;
+  const m = modal('Duplicar projeto', h('div', null,
+    h('p', null, h('b', null, 'Original: '), p.path, h('br'), size),
+    h('label.field', null, h('span', null, 'Quantas cópias'), qtd),
+    h('div.field', null, h('span', null, 'Nome no app · pasta · IA principal de cada cópia'), lista, aviso),
+    h('label.field', null, h('span', null, 'Criar as pastas dentro de'), dest),
+    h('p.dim', { style: { fontSize: '12.5px' } }, `Cada cópia leva o projeto inteiro (código, assets, kanban, Intel, Lorebook, especificação e rodadas) e começa com uma conversa nova. Não vão: a conversa, a maratona, a pausa e o histórico de versões. No Godot, a cópia ganha o próprio nome, para os saves não se misturarem com os do original.${engOrig ? '' : ' "A mesma do original" usa a IA padrão de Ajustes.'}`),
+    prog),
+    [{ label: 'Duplicar', primary: true, run: async () => {
+      if (busy) return false;
+      const v = dest.value.trim();
+      if (!/^[a-zA-Z]:[\\/]/.test(v)) { toast('Escreva o caminho completo da pasta de destino.', 'bad'); return false; }
+      if (rows.some(r => !r.title.trim() || !r.folder.trim())) { toast('Dê nome e pasta para cada cópia.', 'bad'); return false; }
+      if (new Set(rows.map(r => low(r.folder.trim()))).size !== rows.length) { toast('As pastas das cópias precisam ter nomes diferentes.', 'bad'); return false; }
+      busy = true;
+      const btn = m.box.querySelector('.modal-foot button'); btn.disabled = true; btn.textContent = 'Duplicando…';
+      prog.style.display = '';
+      const off = await on('move-progress', (e) => {
+        if (e.from !== p.path || !e.total) return;
+        const pct = Math.min(100, Math.round(e.done / e.total * 100));
+        bar.style.width = pct + '%'; progText.textContent = `${feitas + 1} de ${rows.length} · ${pct}% · ${e.file}`;
+      });
+      let feitas = 0; const criadas = [];
+      for (const r of rows) {
+        progText.textContent = `${feitas + 1} de ${rows.length} · preparando…`; bar.style.width = '0%';
+        try {
+          const res = await call('duplicate_project', { from: p.path, destParent: v, folder: r.folder.trim(), title: r.title.trim() });
+          const eng = r.engine || engOrig;
+          if (eng) localStorage.setItem('engine:' + res.path, eng);
+          criadas.push(res.path); feitas++;
+        } catch (e) { toast(`${r.title}: ${e}`, 'bad'); }
+      }
+      off?.();
+      // Cópia fora das pastas de projetos: vincula, como no Importar.
+      const novos = criadas.filter(x => !underRoot(x));
+      if (novos.length) { app.settings.linked = [...new Set([...(app.settings.linked || []), ...novos])]; await saveSettings(); }
+      m.close();
+      if (criadas.length) toast(`${criadas.length} cópia(s) criada(s): ${criadas.map(x => basename(x)).join(', ')}.`, 'ok');
+      go('library');
+      return false;
+    } }]);
+}

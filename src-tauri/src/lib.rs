@@ -1772,6 +1772,8 @@ struct CopyCtx<'a> {
     total: u64,
     done: u64,
     last: std::time::Instant,
+    /// Caminhos que não são copiados (duplicar pula o histórico de versões).
+    skip: Vec<PathBuf>,
 }
 fn copy_tree(src: &Path, dst: &Path, ctx: &mut CopyCtx) -> Result<(), String> {
     fs::create_dir_all(dst).map_err(|e| format!("Não consegui criar {}: {e}", dst.display()))?;
@@ -1779,6 +1781,9 @@ fn copy_tree(src: &Path, dst: &Path, ctx: &mut CopyCtx) -> Result<(), String> {
     for e in rd.flatten() {
         let Ok(ft) = e.file_type() else { continue };
         if ft.is_symlink() {
+            continue;
+        }
+        if ctx.skip.iter().any(|s| s == &e.path()) {
             continue;
         }
         let to = dst.join(e.file_name());
@@ -1886,7 +1891,7 @@ async fn move_project(app: AppHandle, sessions: State<'_, Sessions>, from: Strin
                     return Err(format!("Espaço insuficiente em {}: livres {:.1} GB, o projeto tem {:.1} GB.", d.letter, d.free as f64 / 1e9, total as f64 / 1e9));
                 }
             }
-            let mut ctx = CopyCtx { app: &app, from: from.clone(), total, done: 0, last: std::time::Instant::now() };
+            let mut ctx = CopyCtx { app: &app, from: from.clone(), total, done: 0, last: std::time::Instant::now(), skip: vec![] };
             if let Err(e) = copy_tree(&src, &dst, &mut ctx) {
                 let _ = fs::remove_dir_all(&dst);
                 return Err(e + " A cópia incompleta foi apagada; o projeto continua no lugar antigo.");
@@ -1903,7 +1908,7 @@ async fn move_project(app: AppHandle, sessions: State<'_, Sessions>, from: Strin
         let home = PathBuf::from(std::env::var("USERPROFILE").unwrap_or_default()).join(".claude").join("projects");
         let (cs, cd) = (home.join(claude_project_dir(&from)), home.join(claude_project_dir(&to)));
         if cs.is_dir() && !cd.exists() {
-            let mut ctx = CopyCtx { app: &app, from: String::new(), total: 0, done: 0, last: std::time::Instant::now() };
+            let mut ctx = CopyCtx { app: &app, from: String::new(), total: 0, done: 0, last: std::time::Instant::now(), skip: vec![] };
             let _ = copy_tree(&cs, &cd, &mut ctx);
         }
         if !removed && recycle {
@@ -1915,6 +1920,76 @@ async fn move_project(app: AppHandle, sessions: State<'_, Sessions>, from: Strin
             }
         }
         Ok(json!({ "path": to, "bytes": total, "files": nfiles, "fixed": fixed, "removed": removed, "aviso": aviso }))
+    }).await.map_err(|e| e.to_string())?
+}
+
+/// Duplica um projeto numa pasta irmã (ou em outro lugar), para rodar a mesma base com outra IA.
+/// A cópia leva tudo (código, assets, kanban, Intel, Lorebook, rodadas) menos o histórico de versões e a
+/// conversa: começa com chat novo, nome próprio no app e no Godot (os saves user:// não se misturam).
+#[tauri::command]
+async fn duplicate_project(app: AppHandle, from: String, dest_parent: String, folder: String, title: String) -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let src = PathBuf::from(&from);
+        if !src.join(".papayotron").is_dir() {
+            return Err("Isto não parece um projeto do Papayotron (falta a pasta .papayotron).".to_string());
+        }
+        let parent = PathBuf::from(dest_parent.trim().trim_end_matches(['\\', '/']));
+        if !parent.is_absolute() {
+            return Err("Use um caminho completo para a pasta de destino.".into());
+        }
+        let folder = folder.trim().trim_matches(['\\', '/']).to_string();
+        if folder.is_empty() || folder.contains(['\\', '/', ':', '*', '?', '"', '<', '>', '|']) {
+            return Err("Nome de pasta inválido.".into());
+        }
+        let dst = parent.join(&folder);
+        let to = dst.to_string_lossy().to_string();
+        let low = |s: &str| s.to_lowercase().replace('/', "\\");
+        if low(&to).starts_with(&(low(&from) + "\\")) || low(&to) == low(&from) {
+            return Err("A cópia não pode ficar dentro do próprio projeto.".into());
+        }
+        if dst.exists() {
+            return Err(format!("Já existe uma pasta {to}. Escolha outro nome."));
+        }
+        fs::create_dir_all(&parent).map_err(|e| format!("Não consegui criar {}: {e}", parent.display()))?;
+        let skip = vec![src.join(".papayotron").join("historico.git"), src.join(".papayotron").join("historico-tmp")];
+        let (mut total, mut nfiles) = (0u64, 0u64);
+        walk_stats(&src, &mut total, &mut nfiles);
+        let mut sk = 0u64; let mut _f = 0u64;
+        for s in &skip { walk_stats(s, &mut sk, &mut _f); }
+        let total = total.saturating_sub(sk);
+        let drive = |s: &str| s.get(..2).unwrap_or("").to_lowercase();
+        if let Some(d) = list_drives().into_iter().find(|d| drive(&format!("{}:", d.letter)) == drive(&to)) {
+            if d.free < total + 1_000_000_000 {
+                return Err(format!("Espaço insuficiente em {}: livres {:.1} GB, a cópia precisa de {:.1} GB.", d.letter, d.free as f64 / 1e9, total as f64 / 1e9));
+            }
+        }
+        let mut ctx = CopyCtx { app: &app, from: from.clone(), total, done: 0, last: std::time::Instant::now(), skip };
+        if let Err(e) = copy_tree(&src, &dst, &mut ctx) {
+            let _ = fs::remove_dir_all(&dst);
+            return Err(e + " A cópia incompleta foi apagada; o original não foi tocado.");
+        }
+        let fixed = fix_paths(&dst, &from, &to);
+        // Estado da conversa e da automação é do original: a cópia começa do zero.
+        let pd = dst.join(".papayotron");
+        for f in ["sessao.json", "chat.json", "pausa.json", "maratona.json", "pausa.md"] { let _ = fs::remove_file(pd.join(f)); }
+        let title = title.trim().to_string();
+        if !title.is_empty() {
+            let pj = pd.join("projeto.json");
+            if let Ok(mut v) = fs::read_to_string(&pj).map_err(|e| e.to_string()).and_then(|t| serde_json::from_str::<Value>(&t).map_err(|e| e.to_string())) {
+                v["titulo"] = json!(title);
+                v["copia_de"] = json!(from);
+                let _ = fs::write(&pj, serde_json::to_string_pretty(&v).unwrap());
+            }
+            // Godot guarda os saves (user://) pela config/name: nome próprio para a cópia não mexer nos saves do original.
+            let pg = dst.join("project.godot");
+            if let Ok(t) = fs::read_to_string(&pg) {
+                let esc = title.replace('\\', "\\\\").replace('"', "\\\"");
+                let n: Vec<String> = t.lines().map(|l| if l.starts_with("config/name=") { format!("config/name=\"{esc}\"") } else { l.to_string() }).collect();
+                let mut n = n.join("\n"); if t.ends_with('\n') { n.push('\n'); }
+                if n != t { let _ = fs::write(&pg, n); }
+            }
+        }
+        Ok(json!({ "path": to, "bytes": total, "files": nfiles, "fixed": fixed }))
     }).await.map_err(|e| e.to_string())?
 }
 
@@ -2042,7 +2117,7 @@ pub fn run() {
             gemx, gemx_target, gemx_install, gemini, gemini_today, keep_awake, list_skills, list_drives, dir_stats, move_project,
             hist_estimate, hist_snapshot, hist_log, hist_changes, hist_diff, hist_blob, hist_restore,
             gen3d, claude_oneshot, copy_file, assets_scan, gallery_add, novelai,
-            skill_status, skill_reinstall, app_data_dir, detect_tools, agentes, sogni_install
+            skill_status, skill_reinstall, app_data_dir, detect_tools, agentes, sogni_install, duplicate_project
         ])
         .build(tauri::generate_context!())
         .expect("erro ao iniciar o Papayotron")
