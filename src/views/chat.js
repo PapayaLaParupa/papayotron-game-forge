@@ -6,6 +6,7 @@ import { app } from '../main.js';
 import { loadCards } from './kanban.js';
 import { autoSnap } from './history.js';
 import { criticoFila } from '../critico.js';
+import { estruturaCfg, estruturaVale, montarRastreio, lerRastreio, secoesFaltando, docEstrutura, nomeRastreio, nomeBrief } from '../estrutura.js';
 import { dentroDaPausa, fimDaPausa, rodadaTerminou, temRelatorio, podeComecar, ultimaRodada } from '../maratona-core.js';
 
 export const MODELS = [['claude-opus-5-5', 'Opus 5.5'], ['claude-fable-5-2', 'Fable 5.2'], ['claude-sonnet-5-5', 'Sonnet 5.5'], ['claude-haiku-5-5', 'Haiku 5.5']];
@@ -226,6 +227,7 @@ export function initClaudeEvents() {
       autoSnap(project, `${s.round ? `R${s.round.n} · ` : ''}${lastUser.replace(/^\[Papayotron\]\s*/, '').replace(/\s+/g, ' ').slice(0, 90) || 'resposta da IA'}`);
       setTimeout(() => maratonaTick(project), 3000);
       verificarRodadaCompleta(project);
+      checarBrief(project);
       s.items.push({ kind: 'sys', text: `${e.subtype === 'success' ? 'Pronto' : e.subtype === 'error_during_execution' ? 'Interrompido' : 'Parou (' + e.subtype + ')'} · ${secs >= 60 ? Math.round(secs / 60) + ' min' : secs + ' s'} · ${e.num_turns || 0} passos` });
       saveChat(project);
     }
@@ -352,7 +354,7 @@ async function loadState(p) {
   try { s.ctx = +localStorage.getItem('ctx:' + p.path) || 0; } catch { }
   const rd = await readJson(P(p.path, 'rodadas.json'), { atual: null, historico: [] }); s.round = rd.atual; s.rounds = rd;
   // Rodada que já tinha relatório quando o projeto abriu: marca como completa sem festa (ela acabou antes).
-  if (s.round && !s.round.completa) verificarRodadaCompleta(p.path, true, true).catch(() => { });
+  if (s.round && !s.round.completa) verificarRodadaCompleta(p.path, 'abrir').catch(() => { });
   const pz = await readJson(P(p.path, 'pausa.json'), null); if (pz?.pendente) s.pause = pz;
   await loadMaratona(p.path);
   s.alive = await call('claude_running', { project: p.path });
@@ -403,20 +405,57 @@ export async function sendMessage(p, text, opts = {}) {
 /** A IA entregou o relatório da rodada (R<n> em lore/sessoes, escrito depois do início)? Então a rodada está
  *  completa: o orçamento dela para de vigiar (mensagens depois disso são tarefas avulsas, sem wrap-up automático)
  *  e o app espera a próxima rodada. */
-async function verificarRodadaCompleta(path, mesmoTrabalhando = false, silencioso = false) {
+// modo: 'resposta' (fim de uma resposta: pode cobrar o rastreio), 'orcamento' (o orçamento acabou: completa mesmo
+// com linhas abertas) ou 'abrir' (projeto abrindo: marca em silêncio, sem cobrar).
+async function verificarRodadaCompleta(path, modo = 'resposta') {
+  const s = st(path);
+  // Uma verificação por vez (fim de resposta e orçamento podem chegar juntos e cobrar duas vezes).
+  if (s.verificando) return false;
+  s.verificando = true;
+  try { return await verificarRodadaCompletaAgora(path, modo); } finally { s.verificando = false; }
+}
+async function verificarRodadaCompletaAgora(path, modo) {
   const s = st(path), r = s.round;
   if (!r) return false;
   if (r.completa) return true;
-  if (s.running && !mesmoTrabalhando) return false;
+  if (s.running && modo === 'resposta') return false;
   let ents = []; try { ents = await call('list_dir', { path: join(path, 'lore', 'sessoes') }) || []; } catch { return false; }
   if (!temRelatorio(ents, r.n, r.inicio ? Date.parse(r.inicio) : 0)) return false;
   const usado = r.base != null && s.usage.week != null && (r.motor || 'claude') === (s.usage.motor || 'claude') ? s.usage.week - r.base : null;
-  r.completa = Date.now(); r.usado = usado; await saveRound(path);
-  if (silencioso) { touch(path); return true; }
-  s.items.push({ kind: 'feito', n: r.n, text: `${r.modo}${r.intensidade === 'Agressiva' ? ' Agressiva' : ''} · ${r.nivel}${r.perfil ? ' · ★ ' + r.perfil.nome : ''}${usado != null ? ` · usou ${usado} de ${r.budget} pontos` : ''}` });
+  // Regra de parada (Ajustes › Modelos › Estrutura da rodada): relatório pronto com linhas do rastreio em aberto.
+  let abertas = [];
+  if (r.estrutura?.parada) {
+    const md = await call('read_text', { path: join(path, 'design', nomeRastreio(r.n)) }).catch(() => null);
+    if (md != null) abertas = lerRastreio(md).filter((x) => x.aberta).map((x) => x.id);
+  }
+  if (abertas.length && modo !== 'orcamento') {
+    const sobra = usado == null || usado < r.budget - 1, max = +(r.estrutura.cobrancas ?? 2);
+    if (modo === 'abrir') return false;
+    if (sobra && (r.cobrado || 0) < max) {
+      r.cobrado = (r.cobrado || 0) + 1; await saveRound(path);
+      s.items.push({ kind: 'app', text: `O relatório da R${r.n} saiu, mas o rastreio tem ${abertas.length} linha(s) em aberto (${abertas.slice(0, 12).join(', ')}). Pedi para terminar (${r.cobrado} de ${max}).` });
+      sendMessage({ path }, `[Papayotron] O relatório da R${r.n} saiu, mas design/${nomeRastreio(r.n)} ainda tem ${abertas.length} linha(s) em aberto: ${abertas.join(', ')}.${usado != null ? ` Orçamento usado: ${usado} de ${r.budget} pontos.` : ''} A rodada só termina com toda linha feita, "NÃO AVALIADO: motivo" ou "fora: motivo". Continue as que cabem no orçamento, marque o estado de cada uma e atualize o relatório.`, { app: true });
+      return false;
+    }
+  }
+  r.completa = Date.now(); r.usado = usado; if (abertas.length) r.abertas = abertas; await saveRound(path);
+  if (modo === 'abrir') { touch(path); return true; }
+  s.items.push({ kind: 'feito', n: r.n, text: `${r.modo}${r.intensidade === 'Agressiva' ? ' Agressiva' : ''} · ${r.nivel}${r.perfil ? ' · ★ ' + r.perfil.nome : ''}${usado != null ? ` · usou ${usado} de ${r.budget} pontos` : ''}${abertas.length ? ` · ${abertas.length} linha(s) do rastreio em aberto` : ''}` });
   saveChat(path); touch(path);
   if (app.project?.path === path) confete();
   return true;
+}
+/** Confere o brief da rodada uma vez, quando ele aparece: avisa a IA (uma vez) das seções que faltam. */
+async function checarBrief(path) {
+  const s = st(path), r = s.round;
+  if (!r?.estrutura?.brief || r.completa || r.briefOk || r.briefAvisado) return;
+  const md = await call('read_text', { path: join(path, 'design', nomeBrief(r.n)) }).catch(() => null);
+  if (md == null) return;
+  const falta = secoesFaltando(md, r.estrutura.secoes || []);
+  if (!falta.length) { r.briefOk = Date.now(); await saveRound(path); s.items.push({ kind: 'app', text: `Brief da R${r.n} com todas as ${r.estrutura.secoes.length} seções.` }); touch(path); return; }
+  r.briefAvisado = Date.now(); await saveRound(path);
+  s.items.push({ kind: 'app', text: `Brief da R${r.n} sem: ${falta.join('; ')}. Avisei a IA.` }); touch(path);
+  sendMessage({ path }, `[Papayotron] O brief design/${nomeBrief(r.n)} está sem estas seções da estrutura da rodada: ${falta.join('; ')}. Complete antes de seguir executando (se uma não se aplica, escreva o título e "não se aplica: motivo").`, { app: true });
 }
 /** Chuva de confete por ~3 s (só visual, some sozinha). */
 function confete() {
@@ -442,7 +481,7 @@ async function checkBudget(path) {
   }
   if (s.usage.week >= r.base + r.budget - 1) {
     // O relatório da rodada já existe (a IA fechou antes do limite): a rodada está completa, sem wrap-up.
-    if (await verificarRodadaCompleta(path, true)) return;
+    if (await verificarRodadaCompleta(path, 'orcamento')) return;
     if (r.wrapSent) return;
     r.wrapSent = true; await saveRound(path);
     s.items.push({ kind: 'app', text: `Orçamento da rodada atingido (${s.usage.week}% de ${r.base + r.budget}%). Wrap-up pedido.` });
@@ -583,7 +622,25 @@ export async function beginRound(p, cfg) {
   await call('write_text', { path: P(p.path, 'skills-rodada.md'), content: skills.length ? skillsBlock(skills, n) : '' });
   // Ajustes › Modelos: quem faz cada papel neste modo (também vai para o prompt de sistema).
   const mr = modelosRodada(cfg.modo, cfg.nivel, motorDe(p.path), pf?.id || null);
-  await call('write_text', { path: P(p.path, 'modelos-rodada.md'), content: mr.doc });
+  // Estrutura da rodada (brief, rastreio, parada): vai junto com os modelos no prompt de sistema.
+  const est = estruturaVale(cfg.nivel, pf) ? estruturaCfg() : null;
+  s.round.estrutura = est ? { brief: est.brief, rastreio: est.rastreio, parada: est.parada, cobrancas: est.cobrancas, secoes: est.secoesLista } : null;
+  if (est?.rastreio) {
+    const arq = join(p.path, 'design', nomeRastreio(n));
+    if (await call('read_text', { path: arq }).catch(() => null) == null) {
+      let cartoes = []; try { cartoes = await loadCards(p); } catch { }
+      // Feedback novo: arquivos de intel/ com "feedback" no caminho, mudados desde o início da rodada anterior.
+      const ant = [...(s.rounds?.historico || [])].reverse().find((x) => x.inicio)?.inicio;
+      const desde = ant ? Date.parse(ant) : 0;
+      let fb = []; try { fb = (await call('list_dir', { path: join(p.path, 'intel'), recursive: true }) || []).filter((e) => !e.is_dir && /\.md$/i.test(e.name) && /feedback/i.test(e.path)); } catch { }
+      fb.sort((a, b) => (b.modified || 0) - (a.modified || 0));
+      const novos = desde ? fb.filter((e) => (e.modified || 0) * 1000 >= desde - 60e3) : fb.slice(0, 1);
+      await call('write_text', { path: arq, content: montarRastreio({ n, cartoes, feedbacks: novos.map((e) => e.path.slice(p.path.length + 1).replace(/\\/g, '/')), obs: cfg.obs }) });
+    }
+  }
+  const docEst = est ? docEstrutura(n, pf) : '';
+  await call('write_text', { path: P(p.path, 'estrutura-rodada.md'), content: docEst });
+  await call('write_text', { path: P(p.path, 'modelos-rodada.md'), content: [mr.doc, docEst].filter(Boolean).join('\n') });
   // Orquestrador Claude: a sessão da rodada abre nesse modelo. A escolha do usuário fica guardada e volta
   // quando uma rodada seguinte não define orquestrador.
   const kEng = 'engine:' + p.path, foto = () => [motorDe(p.path), localStorage.getItem(kModelo(p.path)), localStorage.getItem(kEsforco(p.path))].join('|');
@@ -605,7 +662,7 @@ export async function beginRound(p, cfg) {
   if (limpo && !s.running) { s.sessionId = null; await startSession(p, { fresh: true }); }
   // Conversa mantida e parada: reabre (mesma conversa) para pegar o modelo e o prompt de sistema desta rodada.
   else if (!s.running && s.alive && (mudouModelo || mr.doc)) await startSession(p, { restart: true });
-  sendMessage(p, `Nova rodada R${n}. ${nome}: ${cfg.nivel}${pf ? ` (perfil próprio "${pf.nome}": a equipe e a divisão do trabalho estão em .papayotron/modelos-rodada.md; as regras são as do ${cfg.nivel})` : ''}.\nO número R${n} foi definido pelo usuário: use exatamente ele no relatório, no histórico da Intel e nos cartões, mesmo que os arquivos indiquem outro (se a rodada anterior parou no meio, esta a substitui).\n${limpo && !s.running ? 'Conversa nova: leia a skill game-protocol-papayotron (o game-protocol com a versão do app) antes de planejar.' : 'Siga o game-protocol-papayotron (se ainda não leu nesta conversa, leia antes de planejar).'} Abra a resposta com a linha \`Rodada R${n} · níveis C/P/E · skills: …\`.${mr.doc ? ' Os modelos de cada papel nesta rodada estão em .papayotron/modelos-rodada.md: siga-os.' : ''} Orçamento: ${cfg.budget}% do uso semanal${base != null ? ` (início ${base}%)` : ''}; planeje por ele e não pergunte o orçamento. O Papayotron avisa quando for hora do wrap-up.\nComece lendo intel/indice.md, o relatório mais recente em lore/sessoes/ e o kanban: cartões do usuário primeiro, recusados nunca. Marque os cartões desta rodada com rodada: ${n}. Prints de acompanhamento: mostre no chat com ![](caminho), com 1 a 3 linhas do que funciona e do que preocupa (o app guarda na galeria R${String(n).padStart(2, '0')}).${cfg.maratona ? '\nEsta rodada faz parte de uma maratona: ao terminar, escreva o relatório em lore/sessoes/ e pare; o Papayotron começa a próxima.' : ''}${skills.length ? `\nSkills que eu marquei para esta rodada: ${skills.join(', ')}. Abra cada uma antes de planejar e use as que se aplicam (lista com descrições e caminhos em .papayotron/skills-rodada.md).` : ''}${cfg.obs ? '\nObservações do usuário: ' + cfg.obs : ''}`, { app: !!cfg.maratona });
+  sendMessage(p, `Nova rodada R${n}. ${nome}: ${cfg.nivel}${pf ? ` (perfil próprio "${pf.nome}": a equipe e a divisão do trabalho estão em .papayotron/modelos-rodada.md; as regras são as do ${cfg.nivel})` : ''}.\nO número R${n} foi definido pelo usuário: use exatamente ele no relatório, no histórico da Intel e nos cartões, mesmo que os arquivos indiquem outro (se a rodada anterior parou no meio, esta a substitui).\n${limpo && !s.running ? 'Conversa nova: leia a skill game-protocol-papayotron (o game-protocol com a versão do app) antes de planejar.' : 'Siga o game-protocol-papayotron (se ainda não leu nesta conversa, leia antes de planejar).'} Abra a resposta com a linha \`Rodada R${n} · níveis C/P/E · skills: …\`.${mr.doc ? ' Os modelos de cada papel nesta rodada estão em .papayotron/modelos-rodada.md: siga-os.' : ''}${est ? ` Estrutura desta rodada (brief, rastreio e parada) em .papayotron/estrutura-rodada.md: ${est.brief ? `escreva design/${nomeBrief(n)} antes de executar` : 'siga-a'}${est.rastreio ? ` e mantenha design/${nomeRastreio(n)} atualizado` : ''}.` : ''} Orçamento: ${cfg.budget}% do uso semanal${base != null ? ` (início ${base}%)` : ''}; planeje por ele e não pergunte o orçamento. O Papayotron avisa quando for hora do wrap-up.\nComece lendo intel/indice.md, o relatório mais recente em lore/sessoes/ e o kanban: cartões do usuário primeiro, recusados nunca. Marque os cartões desta rodada com rodada: ${n}. Prints de acompanhamento: mostre no chat com ![](caminho), com 1 a 3 linhas do que funciona e do que preocupa (o app guarda na galeria R${String(n).padStart(2, '0')}).${cfg.maratona ? '\nEsta rodada faz parte de uma maratona: ao terminar, escreva o relatório em lore/sessoes/ e pare; o Papayotron começa a próxima.' : ''}${skills.length ? `\nSkills que eu marquei para esta rodada: ${skills.join(', ')}. Abra cada uma antes de planejar e use as que se aplicam (lista com descrições e caminhos em .papayotron/skills-rodada.md).` : ''}${cfg.obs ? '\nObservações do usuário: ' + cfg.obs : ''}`, { app: !!cfg.maratona });
 }
 
 // ---------------------------------------------------------------- maratona: várias rodadas seguidas
@@ -635,7 +692,7 @@ async function maratonaTick(path) {
     if (s.round) { try { ents = await call('list_dir', { path: join(path, 'lore', 'sessoes') }) || []; } catch { } }
     const inicioR = s.round?.inicio ? Date.parse(s.round.inicio) : 0;
     const terminou = rodadaTerminou({ temRodada: !!s.round, trabalhando: s.running, pausaPendente: !!s.pause?.pendente,
-      relatorio: s.round ? temRelatorio(ents, s.round.n, inicioR) : false, wrapPedido: !!s.round?.wrapSent,
+      relatorio: s.round ? (s.round.estrutura?.parada ? !!s.round.completa : temRelatorio(ents, s.round.n, inicioR)) : false, wrapPedido: !!s.round?.wrapSent,
       paradaMs: Date.now() - (s.lastResult || Date.now()), rodadaAntiga: !!s.round && !s.round.maratona && inicioR < (m.inicio || 0) });
     if (!terminou) { s.marEspera = s.running ? 'rodada em andamento' : s.pause?.pendente ? 'pausa' : `esperando o relatório da R${s.round?.n} em lore/sessoes`; return; }
     if (s.round && !m.feitas.some(f => f.n === s.round.n)) { m.feitas.push({ n: s.round.n, fim: Date.now() }); await saveMaratona(path, m); }

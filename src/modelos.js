@@ -4,6 +4,7 @@
 import { call } from './api.js';
 import { h, clear, icon, toast, select } from './ui.js';
 import { app, saveSettings } from './main.js';
+import { estruturaCfg, SECOES_PADRAO, DIRETRIZ_PADRAO } from './estrutura.js';
 
 export const MODOS = ['Complexidade', 'Polimento', 'Expansão'];
 export const NIVEIS = ['Normal', 'Médio', 'Alto', 'Máximo', 'Máximo+', 'Máximo++', 'Máximo+++', 'Legendary', 'Master', 'Master+', 'Studio'];
@@ -168,6 +169,31 @@ export function modelosView() {
       })),
       h('button.btn.small.ghost', { style: { marginTop: '6px' }, onclick: () => paintLimites(true) }, icon('round', 12), 'Medir agora'));
   }
+  // Estrutura da rodada: o formato de brief/revisão que deu certo, editável e desligável.
+  const estBox = h('div.estbox');
+  function paintEstrutura() {
+    const m = (app.settings.modelos ||= {}), e = (m.estrutura ||= {}), c = estruturaCfg();
+    const chk = (k, txt, tit) => h('label.row', { style: { gap: '5px' }, title: tit || '' }, h('input', { type: 'checkbox', checked: !!c[k], onchange: (ev) => { e[k] = ev.target.checked; salvar(); paintEstrutura(); } }), txt);
+    clear(estBox).append(
+      h('div.row', { style: { gap: '14px', flexWrap: 'wrap', alignItems: 'center' } },
+        chk('ligada', h('b', null, 'Ligada')),
+        h('label.row', { style: { gap: '5px' } }, h('span.dim', null, 'a partir do nível'), select(NIVEIS.map((n) => [n, n]), c.aPartirDe, (v) => { e.aPartirDe = v; salvar(); })),
+        chk('brief', 'brief com seções', 'A IA escreve design/R<nn>_BRIEF.md com as seções abaixo; o app confere os títulos e avisa uma vez do que faltar.'),
+        chk('rastreio', 'rastreio dos pedidos', 'O app gera design/R<nn>_RASTREIO.md com uma linha por cartão aberto e feedback novo.'),
+        chk('parada', 'regra de parada', 'Relatório pronto com linhas do rastreio em aberto e orçamento sobrando: o app pede para terminar em vez de dar a rodada por completa.'),
+        h('label.row', { style: { gap: '5px' }, title: 'Quantas vezes o app pede para fechar as linhas abertas antes de dar a rodada por completa mesmo assim' }, h('span.dim', null, 'cobranças'),
+          h('input', { type: 'number', min: 0, max: 9, value: c.cobrancas, style: { width: '55px' }, onchange: (ev) => { e.cobrancas = Math.max(0, +ev.target.value || 0); salvar(); } }))),
+      h('div.optrow', { style: { marginTop: '8px' } },
+        h('label.field', { style: { flex: '1' } }, h('span', null, 'Seções do brief (uma por linha)'),
+          h('textarea', { rows: 8, value: c.secoesLista.join('\n'), style: { width: '100%' }, onchange: (ev) => { e.secoes = ev.target.value; salvar(); } })),
+        h('label.field', { style: { flex: '2' } }, h('span', null, 'Diretriz (vai para a IA como está)'),
+          h('textarea', { rows: 8, value: c.diretrizTexto, style: { width: '100%' }, onchange: (ev) => { e.diretriz = ev.target.value; salvar(); } }))),
+      h('div.row', { style: { gap: '8px', alignItems: 'center', flexWrap: 'wrap' } },
+        h('label.row', { style: { gap: '5px' } }, h('span.dim', null, 'Skill da estrutura (opcional)'),
+          h('input', { value: c.skill || '', placeholder: 'nome da skill, se você tiver uma', style: { width: '260px' }, onchange: (ev) => { e.skill = ev.target.value.trim(); salvar(); } })),
+        h('button.btn.small.ghost', { title: 'Volta seções e diretriz ao texto que vem com o app', onclick: () => { delete e.secoes; delete e.diretriz; salvar(); paintEstrutura(); } }, 'Voltar o texto ao padrão')));
+  }
+  paintEstrutura();
   const corpo = h('div');
   // nivel = nome de um nível do protocolo ou 'perfil:<id>' (perfil próprio do usuário).
   const perfilSel = () => (nivel.startsWith('perfil:') ? cfg().perfis.find((p) => 'perfil:' + p.id === nivel) || null : null);
@@ -216,7 +242,10 @@ export function modelosView() {
           ...MODOS.map((md) => h('label.row', { style: { gap: '4px' } },
             h('input', { type: 'checkbox', checked: !pf.modos || pf.modos.includes(md), onchange: (e) => { const s = new Set(pf.modos || MODOS); e.target.checked ? s.add(md) : s.delete(md); pf.modos = s.size === MODOS.length ? null : [...s]; salvar(); } }), md)),
           h('label.row', { style: { gap: '4px', marginLeft: '12px' }, title: 'Os papéis próprios gerais (lá embaixo) que valem para este perfil' },
-            h('input', { type: 'checkbox', checked: pf.gerais !== false, onchange: (e) => { pf.gerais = e.target.checked; salvar(); } }), 'incluir os papéis próprios gerais')),
+            h('input', { type: 'checkbox', checked: pf.gerais !== false, onchange: (e) => { pf.gerais = e.target.checked; salvar(); } }), 'incluir os papéis próprios gerais'),
+          h('label.row', { style: { gap: '4px', marginLeft: '12px' }, title: 'Estrutura da rodada (brief, rastreio, parada): padrão = segue o nível mínimo definido lá em cima' },
+            h('span.dim', null, 'Estrutura da rodada:'),
+            select([['', 'padrão'], ['sim', 'sempre'], ['nao', 'nunca']], pf.estrutura === true ? 'sim' : pf.estrutura === false ? 'nao' : '', (v) => { if (v === 'sim') pf.estrutura = true; else if (v === 'nao') pf.estrutura = false; else delete pf.estrutura; salvar(); }))),
         h('label.field', null, h('span', null, 'Como a equipe trabalha (opcional; vai para a IA como está)'),
           h('textarea', { rows: 3, value: pf.fluxo || '', placeholder: 'Ex.: Fable planeja → Opus e Astra executam em áreas separadas → Neon gera os modelos 3D de props → Fable revisa → Sonnet junta tudo e roda os testes.',
             style: { width: '100%' }, onchange: (e) => { pf.fluxo = e.target.value; salvar(); } }))),
@@ -268,7 +297,10 @@ export function modelosView() {
     select([['claude', 'Claude'], ['codex', 'ChatGPT (Codex)'], ['agy', 'Antigravity']], app.settings.chat_engine || 'claude', async (v) => { app.settings.chat_engine = v; await saveSettings(); toast('Vale para as próximas sessões.', 'ok'); }),
     h('h4', { style: { marginTop: '14px' } }, 'Limites por IA'),
     h('p.dim', { style: { fontSize: '12.5px' } }, 'Máximo = agentes daquela IA rodando ao mesmo tempo (vazio = padrão; 0 = sem limite). Acima dele o app recusa o subagente Claude e a ponte põe a tarefa na fila. Mínimo é só uma orientação para a IA dividir o trabalho. A reserva para de usar aquela conta quando o uso passar do número (ex.: semanal 90 guarda 10% da semana).'),
-    limBox, corpo);
+    limBox,
+    h('h4', { style: { marginTop: '14px' } }, 'Estrutura da rodada'),
+    h('p.dim', { style: { fontSize: '12.5px' } }, 'Formato de brief e revisão que vale para qualquer modelo que dirigir a rodada. O app gera o rastreio dos seus pedidos, confere as seções do brief e só dá a rodada por completa com o rastreio fechado (ou o orçamento no fim). Nada força um modelo a um papel; tudo aqui pode ser editado ou desligado, e cada perfil pode usar ou não.'),
+    estBox, corpo);
   paintClis(); paint(); paintLimites(false); carregarListas().then(paint);
   return root;
 }

@@ -1,5 +1,6 @@
 // IA principal do chat em outra CLI (ChatGPT/Codex ou Antigravity) no lugar do Claude Code.
-// O app conversa com este processo como conversa com o `claude -p --input-format stream-json`:
+// O app conversa com este processo como conversa com o `claude -p --input-format stream-json`
+// (Codex pelo `codex app-server`, Antigravity pelo `agy` em stream-json):
 //   entrada (stdin): {"type":"user","message":{"role":"user","content": texto | blocos}}  e  {"type":"control_request","request":{"subtype":"interrupt"}}
 //   saída (stdout): linhas no formato do Claude (system/init, stream_event, assistant, user/tool_result, result).
 //
@@ -35,44 +36,6 @@ const ehCompact = (t) => /^\/compact\b/i.test(String(t || '').trim());
 const ctxInfo = (janela) => emit({ type: 'system', subtype: 'papayotron_ctx', engine: CLI, janela: janela || null, condensa_em: LIMITE_CTX || null });
 const compactou = (trigger, pre, post) => emit({ type: 'system', subtype: 'compact_boundary', engine: CLI, compact_metadata: { trigger, pre_tokens: pre || 0, post_tokens: post == null ? null : post } });
 
-// Codex: o tamanho real da conversa e as condensações ficam no rollout da thread (~/.codex/sessions/AAAA/MM/DD/rollout-*-<id>.jsonl).
-// O "usage" do turn.completed soma todas as chamadas do turno: não serve para medir o contexto.
-const CODEX_HOME = process.env.CODEX_HOME || path.join(os.homedir(), '.codex');
-let rolloutArq = null;
-function acharRollout(id) {
-  if (!id) return null;
-  if (rolloutArq && rolloutArq.includes(id) && fs.existsSync(rolloutArq)) return rolloutArq;
-  const base = path.join(CODEX_HOME, 'sessions'), ult = (d) => { try { return fs.readdirSync(d).sort().reverse(); } catch { return []; } };
-  let dias = 0;
-  for (const a of ult(base)) for (const m of ult(path.join(base, a))) for (const d of ult(path.join(base, a, m))) {
-    if (++dias > 90) return null;
-    for (const f of ult(path.join(base, a, m, d))) if (f.endsWith('.jsonl') && f.includes(id)) return (rolloutArq = path.join(base, a, m, d, f));
-  }
-  return null;
-}
-const tamanho = (f) => { try { return fs.statSync(f).size; } catch { return 0; } };
-function lerDesde(f, ini) {
-  try {
-    const fd = fs.openSync(f, 'r'), tam = fs.fstatSync(fd).size, n = Math.max(0, tam - ini), b = Buffer.alloc(n);
-    fs.readSync(fd, b, 0, n, Math.min(ini, tam)); fs.closeSync(fd); return b.toString('utf8');
-  } catch { return ''; }
-}
-// → { ctx, janela, comp: [{ pre, post }] }  (ctx = entrada da última chamada ao modelo = tamanho da conversa)
-function analisarRollout(trecho, ctxAntes) {
-  let ctx = null, janela = null, ultimo = ctxAntes || 0, pend = null; const comp = [];
-  for (const l of trecho.split('\n')) {
-    if (l.includes('"type":"compacted"')) { pend = { pre: ultimo, post: null }; comp.push(pend); continue; }
-    if (!l.includes('"token_count"')) continue;
-    let v; try { v = JSON.parse(l); } catch { continue; }
-    const info = v.payload?.info; if (!info) continue;
-    const lu = info.last_token_usage || {};
-    janela = info.model_context_window || janela;
-    const c = lu.input_tokens || lu.total_tokens || 0; // logo depois de condensar: entrada 0 e total = tamanho do resumo
-    if (pend && pend.post == null) pend.post = c;
-    if (c) { ultimo = c; ctx = c; }
-  }
-  return { ctx, janela, comp };
-}
 const killTree = (pid) => { try { cp.spawnSync('taskkill', ['/T', '/F', '/PID', String(pid)], { windowsHide: true }); } catch { } };
 const texto = (t) => emit({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: t }] } });
 const resultado = (ok, t0, passos, res, extra = {}) => emit({ type: 'result', subtype: ok ? 'success' : 'error_during_execution', is_error: !ok, duration_ms: Date.now() - t0, num_turns: passos, result: res || '', ...extra });
@@ -134,135 +97,178 @@ function conteudo(msg) {
   return { t, imgs };
 }
 
-// ---------------------------------------------------------------- ChatGPT / Codex: um `codex exec` por mensagem, retomando a conversa
+// ---------------------------------------------------------------- ChatGPT / Codex: um `codex app-server` por sessão
+// JSON-RPC no stdin/stdout. Uma mensagem com o turno em andamento entra na hora (turn/steer), como no Claude;
+// /compact usa thread/compact/start; Interromper usa turn/interrupt. O tamanho da conversa vem de thread/tokenUsage/updated.
 function motorCodex() {
   const js = codexJs();
-  const fila = []; let atual = null, turno = 0, primeiro = !sessao || !jaEntregue(sessao); const atualizado = !!sessao && primeiro;
+  let ch = null, buf = '', rid = 0, pronto = false, abrindo = false;
+  const espera = new Map(); // id do pedido → callback(resposta)
+  const fila = []; // mensagens esperando um turno começar: { t, imgs, compact }
+  let turno = null; // { id, t0, passos, ultimo, entregou, compact, pre, post, m }
+  let primeiro = !sessao || !jaEntregue(sessao); const atualizado = !!sessao && primeiro;
   let ctxAtual = 0, janela = 0;
-  if (sessao) {
-    emit({ type: 'system', subtype: 'init', session_id: sessao, model: MODELO, engine: 'codex' });
-    const f = acharRollout(sessao);
-    if (f) { const r = analisarRollout(lerDesde(f, Math.max(0, tamanho(f) - 2e6)), 0); ctxAtual = r.ctx || 0; janela = r.janela || 0; }
-  }
-  ctxInfo(janela);
-  // "Condensar agora" / mensagem /compact: o mesmo compact do Codex, pelo app-server (o `codex exec` não tem /compact).
-  function compactar(m, t0) {
-    if (!sessao) { texto('Ainda não há conversa do ChatGPT para condensar.'); resultado(true, t0, 0, ''); return proximo(); }
-    const ch = cp.spawn(process.execPath, [js, 'app-server'], { cwd: process.cwd(), windowsHide: true, env: process.env });
-    atual = { ch, t0, parado: false };
-    let id = 0, buf = '', pre = ctxAtual, post = null, condensando = false, fim = false, erro = '';
-    const send = (method, params) => { try { ch.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: ++id, method, params }) + '\n'); } catch { } };
-    const terminar = (ok, e) => {
-      if (fim) return; fim = true; erro = e || '';
-      if (ok) { compactou('manual', pre, post); if (post != null) ctxAtual = post; ctxInfo(janela); }
-      else texto(`Não consegui condensar a conversa do ${NOME}: ${erro || 'erro'}`);
-      resultado(ok, t0, 0, ok ? '' : erro);
-      killTree(ch.pid);
-    };
-    const tempo = setTimeout(() => terminar(false, 'demorou mais de 10 min'), 600e3);
+  if (sessao) emit({ type: 'system', subtype: 'init', session_id: sessao, model: MODELO, engine: 'codex' });
+  ctxInfo(0);
+
+  const pedir = (method, params, cb) => { const id = ++rid; if (cb) espera.set(id, cb); try { ch.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n'); } catch { } return id; };
+  const avisar = (method, params) => { try { ch.stdin.write(JSON.stringify({ jsonrpc: '2.0', method, ...(params ? { params } : {}) }) + '\n'); } catch { } };
+  const responder = (id, result) => { try { ch.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, result }) + '\n'); } catch { } };
+  const erroDe = (r) => r?.error?.message || (r?.error ? JSON.stringify(r.error) : '');
+  const dica = (e) => (/not supported when using Codex with a ChatGPT account/i.test(e) ? ' (atualize o Codex: Ajustes › Modelos › Atualizar CLI)' : '');
+  const entrada = (t, imgs) => [{ type: 'text', text: t, text_elements: [] }, ...imgs.map((p) => ({ type: 'localImage', path: p }))];
+  // Mesmo modo do `codex exec --dangerously-bypass-approvals-and-sandbox`: sem pedir aprovação, sem sandbox.
+  const opcoes = () => ({ model: MODELO, approvalPolicy: 'never', sandbox: 'danger-full-access', cwd: process.cwd(),
+    config: LIMITE_CTX ? { model_auto_compact_token_limit: LIMITE_CTX } : null });
+
+  function abrir() {
+    if (ch || abrindo) return;
+    if (!js) { while (fila.length) { const m = fila.shift(), t0 = Date.now(); emit({ type: 'user', message: { role: 'user', content: m.t } }); texto('Codex CLI não encontrado. Instale com: npm i -g @openai/codex (Ajustes › Modelos).'); resultado(false, t0, 0, 'codex ausente'); } return; }
+    abrindo = true; pronto = false; buf = '';
+    ch = cp.spawn(process.execPath, [js, 'app-server'], { cwd: process.cwd(), windowsHide: true, env: process.env });
+    const meu = ch; let se = '';
+    ch.stderr.on('data', (d) => { se += d; if (se.length > 20000) se = se.slice(-8000); });
     ch.stdout.on('data', (d) => {
       buf += d; let i;
       while ((i = buf.indexOf('\n')) >= 0) {
         const l = buf.slice(0, i); buf = buf.slice(i + 1); if (!l.trim()) continue;
         let v; try { v = JSON.parse(l); } catch { continue; }
-        if (v.id != null && v.error) { terminar(false, v.error.message || JSON.stringify(v.error)); continue; }
-        if (v.id === 1) { try { ch.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'initialized' }) + '\n'); } catch { } send('thread/resume', { threadId: sessao, excludeTurns: true }); }
-        else if (v.id === 2) send('thread/compact/start', { threadId: sessao });
-        else if (v.method === 'thread/tokenUsage/updated') {
-          const tu = v.params?.tokenUsage || {}; janela = tu.modelContextWindow || janela;
-          if (condensando) post = tu.last?.totalTokens ?? post; else pre = tu.last?.inputTokens || pre;
-        } else if (v.method === 'item/started' && v.params?.item?.type === 'contextCompaction') condensando = true;
-        else if (v.method === 'turn/completed') { const t = v.params?.turn || {}; terminar(t.status === 'completed', t.error?.message || t.status); }
+        if (v.id != null && v.method) { pedidoDoServidor(v); continue; }
+        if (v.id != null) { const cb = espera.get(v.id); espera.delete(v.id); cb?.(v); continue; }
+        if (v.method) notificacao(v.method, v.params || {});
       }
     });
-    let se = ''; ch.stderr.on('data', (d) => { se += d; });
-    ch.on('close', () => {
-      clearTimeout(tempo);
-      const parado = atual?.parado; atual = null;
-      if (!fim) { fim = true; if (!parado) texto(`Não consegui condensar a conversa do ${NOME}. ${se.trim().split('\n').slice(-2).join(' ')}`.trim()); resultado(false, t0, 0, parado ? 'interrompido' : 'parou'); }
-      proximo();
+    ch.on('close', (code) => {
+      if (meu !== ch) return;
+      ch = null; pronto = false; abrindo = false;
+      for (const cb of espera.values()) cb({ error: { message: 'o Codex fechou' } }); espera.clear();
+      if (turno) {
+        const t = turno; turno = null;
+        if (!t.parado) texto(`O ${NOME} parou sem terminar (código ${code}). ${se.trim().split('\n').filter((x) => !/^WARNING|^- /.test(x)).slice(-2).join(' ')}`.trim());
+        resultado(false, t.t0, t.passos, t.parado ? 'interrompido' : 'parou');
+      }
+      if (fila.length) abrir();
     });
-    send('initialize', { clientInfo: { name: 'papayotron', version: '0.1.0' } });
+    pedir('initialize', { clientInfo: { name: 'papayotron', version: '0.1.0' } }, (r) => {
+      if (erroDe(r)) return falhaAbrir(erroDe(r));
+      avisar('initialized');
+      const ok = (r2) => {
+        if (erroDe(r2)) return falhaAbrir(erroDe(r2));
+        const id = r2.result?.thread?.id;
+        if (id && id !== sessao) { sessao = id; emit({ type: 'system', subtype: 'init', session_id: sessao, model: MODELO, engine: 'codex' }); }
+        pronto = true; abrindo = false; proximo();
+      };
+      if (sessao) pedir('thread/resume', { threadId: sessao, excludeTurns: true, ...opcoes() }, ok);
+      else pedir('thread/start', opcoes(), ok);
+    });
   }
+  function falhaAbrir(e) {
+    abrindo = false;
+    while (fila.length) { const m = fila.shift(), t0 = Date.now(); emit({ type: 'user', message: { role: 'user', content: m.t } }); texto(`Erro do ${NOME}: ${e}${dica(e)}`); resultado(false, t0, 0, e); }
+    if (ch) { const v = ch; ch = null; killTree(v.pid); }
+  }
+  // Aprovações não deveriam chegar (approvalPolicy never); se chegarem, aprova, como o exec fazia.
+  function pedidoDoServidor(v) {
+    if (/requestApproval|ApprovalRequest|execCommandApproval|applyPatchApproval/i.test(v.method)) return responder(v.id, { decision: 'acceptForSession' });
+    try { ch.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: v.id, error: { code: -32601, message: 'não suportado pelo Papayotron' } }) + '\n'); } catch { }
+  }
+
+  // Ferramentas no formato que o chat do app mostra.
+  const idDe = (it) => `cx_${it.id}`;
+  const vistos = new Set();
+  const usoFerr = (it) => {
+    if (vistos.has(it.id)) return; vistos.add(it.id); if (turno) turno.passos++;
+    let name = it.type, input = {};
+    if (it.type === 'commandExecution') { const c = Array.isArray(it.command) ? it.command.join(' ') : String(it.command || ''); name = 'Bash'; input = { command: c.replace(/^"?[^"]*powershell\.exe"?\s+-Command\s+/i, '').replace(/^'([\s\S]*)'$/, '$1') }; }
+    else if (it.type === 'fileChange') { name = 'Edit'; input = { file_path: (it.changes || []).map((x) => x.path).join(', ') }; }
+    else if (it.type === 'mcpToolCall') { name = `mcp__${it.server}__${it.tool}`; input = it.arguments || {}; }
+    else if (it.type === 'webSearch') { name = 'WebSearch'; input = { query: it.query || '' }; }
+    else if (it.type === 'imageView') { name = 'Read'; input = { file_path: it.path || '' }; }
+    emit({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'tool_use', id: idDe(it), name, input }] } });
+  };
+  const fimFerr = (it) => {
+    usoFerr(it);
+    const out = it.aggregatedOutput ?? (it.result ? JSON.stringify(it.result) : it.error ? String(it.error.message || it.error) : (it.changes || []).map((x) => `${x.kind?.type || x.kind || ''} ${x.path}`).join('\n'));
+    emit({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: idDe(it), content: String(out || '').slice(-3000), is_error: it.status === 'failed' || it.status === 'declined' || (it.exitCode != null && it.exitCode !== 0) }] } });
+  };
+  const SEM_FERR = new Set(['agentMessage', 'reasoning', 'userMessage', 'plan', 'hookPrompt', 'contextCompaction', 'enteredReviewMode', 'exitedReviewMode', 'sleep']);
+
+  function notificacao(m, p) {
+    if (m === 'turn/started') { if (turno && !turno.id) turno.id = p.turn?.id; }
+    else if (m === 'item/agentMessage/delta') { if (p.delta) emit({ type: 'stream_event', event: { type: 'content_block_delta', delta: { type: 'text_delta', text: p.delta } } }); }
+    else if (m === 'item/started') { const it = p.item || {}; if (it.type === 'contextCompaction' && turno?.compact) turno.condensou = true; else if (!SEM_FERR.has(it.type)) usoFerr(it); }
+    else if (m === 'item/completed') {
+      const it = p.item || {};
+      if (it.type === 'agentMessage') { if (turno) turno.ultimo = it.text || ''; if (it.text) texto(it.text); }
+      else if (it.type === 'contextCompaction') { if (turno && turno.compact) turno.condensou = true; else { compactou('auto', ctxAtual, null); ctxAtual = 0; } }
+      else if (!SEM_FERR.has(it.type)) fimFerr(it);
+    } else if (m === 'thread/tokenUsage/updated') {
+      const tu = p.tokenUsage || {}, l = tu.last || {};
+      if (tu.modelContextWindow && tu.modelContextWindow !== janela) { janela = tu.modelContextWindow; ctxInfo(janela); }
+      const c = l.inputTokens || l.totalTokens || 0;
+      if (turno?.compact) { if (turno.condensou) turno.post = l.totalTokens ?? turno.post; else if (l.inputTokens) turno.pre = l.inputTokens; }
+      else if (c) { ctxAtual = c; emit({ type: 'assistant', message: { role: 'assistant', content: [], usage: { input_tokens: c } } }); }
+    } else if (m === 'error') {
+      const e = p.error?.message || p.message || ''; if (e && !p.willRetry) texto(`⚠ ${e}${dica(e)}`);
+    } else if (m === 'turn/completed') {
+      const t = turno; if (!t) return; turno = null;
+      for (const f of t.imgs || []) fs.rm(f, () => { });
+      const st = p.turn?.status, e = p.turn?.error?.message || '';
+      if (t.compact) {
+        if (st === 'completed') { compactou('manual', t.pre || ctxAtual, t.post); if (t.post != null) ctxAtual = t.post; ctxInfo(janela); resultado(true, t.t0, 0, ''); }
+        else { texto(`Não consegui condensar a conversa do ${NOME}: ${e || st}`); resultado(false, t.t0, 0, e || st); }
+      } else {
+        if (t.entregou && st === 'completed') marcarEntregue(sessao);
+        if (st === 'failed') texto(`Erro do ${NOME}: ${e || 'falhou'}${dica(e)}`);
+        resultado(st === 'completed', t.t0, t.passos, st === 'interrupted' ? 'interrompido' : t.ultimo || e);
+      }
+      proximo();
+    }
+  }
+
+  // Próxima mensagem da fila vira um turno novo (sem turno em andamento).
   function proximo() {
-    if (atual || !fila.length) return;
-    const m = fila.shift(); turno++;
-    const t0 = Date.now(); let passos = 0, ultimo = '', fim = false;
+    if (!pronto || turno || !fila.length) return;
+    const m = fila.shift(), t0 = Date.now();
     emit({ type: 'user', message: { role: 'user', content: m.t } });
-    if (!js) { texto('Codex CLI não encontrado. Instale com: npm i -g @openai/codex (Ajustes › Modelos).'); resultado(false, t0, 0, 'codex ausente'); return proximo(); }
-    if (ehCompact(m.t)) return compactar(m, t0);
+    if (m.compact) {
+      if (!sessao) { texto(`Ainda não há conversa do ${NOME} para condensar.`); resultado(true, t0, 0, ''); return proximo(); }
+      turno = { id: null, t0, passos: 0, compact: true, pre: ctxAtual, post: null };
+      pedir('thread/compact/start', { threadId: sessao }, (r) => { if (erroDe(r) && turno?.compact) { const t = turno; turno = null; texto(`Não consegui condensar a conversa do ${NOME}: ${erroDe(r)}`); resultado(false, t.t0, 0, erroDe(r)); proximo(); } });
+      return;
+    }
     const bloq = reserva();
     if (bloq) { texto(`${bloq} Não mandei esta mensagem para o ${NOME}. Troque a IA principal no topo do chat ou ajuste a reserva em Ajustes › Modelos.`); resultado(false, t0, 0, bloq); return proximo(); }
-    const f0 = acharRollout(sessao), ini = f0 ? tamanho(f0) : 0;
-    const opts = ['--json', '--skip-git-repo-check', '--dangerously-bypass-approvals-and-sandbox', '-m', MODELO];
-    if (ESFORCO) opts.push('-c', `model_reasoning_effort=${ESFORCO}`);
-    // Condensação automática no ponto de Ajustes (senão o Codex só condensa perto do fim da janela, e cada passo relê tudo).
-    if (LIMITE_CTX) opts.push('-c', `model_auto_compact_token_limit=${LIMITE_CTX}`);
-    for (const f of m.imgs) opts.push('-i', f);
-    const a = sessao ? [js, 'exec', 'resume', ...opts, '--', sessao, '-'] : [js, 'exec', ...opts, '--', '-'];
-    const ch = cp.spawn(process.execPath, a, { cwd: process.cwd(), windowsHide: true, env: process.env });
-    atual = { ch, t0, parado: false };
-    const entregou = primeiro;
-    ch.stdin.end(envelope(primeiro, m.t, atualizado));
-    primeiro = false;
-    const idDe = (it) => `cx${turno}_${it.id}`;
-    const vistos = new Set();
-    const usoFerr = (it) => {
-      if (vistos.has(it.id)) return; vistos.add(it.id); passos++;
-      let name = it.type, input = {};
-      if (it.type === 'command_execution') { name = 'Bash'; input = { command: String(it.command || '').replace(/^"[^"]*powershell\.exe"\s+-Command\s+/i, '').replace(/^'([\s\S]*)'$/, '$1') }; }
-      else if (it.type === 'file_change') { name = 'Edit'; input = { file_path: (it.changes || []).map((x) => x.path).join(', ') }; }
-      else if (it.type === 'mcp_tool_call') { name = `mcp__${it.server}__${it.tool}`; input = it.arguments || {}; }
-      else if (it.type === 'web_search') { name = 'WebSearch'; input = { query: it.query || '' }; }
-      emit({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'tool_use', id: idDe(it), name, input }] } });
-    };
-    const fimFerr = (it) => {
-      usoFerr(it);
-      const out = it.aggregated_output ?? (it.result ? JSON.stringify(it.result) : it.error ? String(it.error.message || it.error) : (it.changes || []).map((x) => `${x.kind} ${x.path}`).join('\n'));
-      emit({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: idDe(it), content: String(out || '').slice(-3000), is_error: it.status === 'failed' || (it.exit_code != null && it.exit_code !== 0) }] } });
-    };
-    readline.createInterface({ input: ch.stdout }).on('line', (l) => {
-      let v; try { v = JSON.parse(l); } catch { return; }
-      if (v.type === 'thread.started') {
-        if (!sessao || sessao !== v.thread_id) { sessao = v.thread_id; emit({ type: 'system', subtype: 'init', session_id: sessao, model: MODELO, engine: 'codex' }); }
-      } else if (v.type === 'item.started' && v.item && v.item.type !== 'agent_message' && v.item.type !== 'reasoning' && v.item.type !== 'todo_list') usoFerr(v.item);
-      else if (v.type === 'item.completed' && v.item) {
-        const it = v.item;
-        if (it.type === 'agent_message') { ultimo = it.text || ''; if (ultimo) texto(ultimo); }
-        else if (it.type === 'error') texto('⚠ ' + (it.message || 'erro'));
-        else if (it.type !== 'reasoning' && it.type !== 'todo_list') fimFerr(it);
-      } else if (v.type === 'turn.completed') {
-        fim = true; const u = v.usage || {};
-        if (entregou) marcarEntregue(sessao);
-        const f = acharRollout(sessao);
-        if (f) {
-          const r = analisarRollout(lerDesde(f, f === f0 ? ini : Math.max(0, tamanho(f) - 2e6)), ctxAtual);
-          for (const c of r.comp) compactou('auto', c.pre, c.post);
-          if (r.janela && r.janela !== janela) { janela = r.janela; ctxInfo(janela); }
-          if (r.ctx) { ctxAtual = r.ctx; emit({ type: 'assistant', message: { role: 'assistant', content: [], usage: { input_tokens: r.ctx } } }); }
-        }
-        resultado(true, t0, passos, ultimo, { usage: u });
-      } else if (v.type === 'turn.failed' || v.type === 'error') {
-        fim = true; const e = v.error?.message || v.message || 'erro';
-        texto(`Erro do ${NOME}: ${e}${/not supported when using Codex with a ChatGPT account/i.test(e) ? ' (atualize o Codex: Ajustes › Modelos › Atualizar CLI)' : ''}`);
-        resultado(false, t0, passos, e);
-      }
-    });
-    let se = ''; ch.stderr.on('data', (d) => { se += d; });
-    ch.on('close', (code) => {
-      const parado = atual?.parado; atual = null;
-      if (!fim) {
-        if (!parado) { const e = se.trim().split('\n').filter((x) => !/^WARNING|^- To |^- /.test(x)).slice(-3).join(' '); texto(`O ${NOME} parou sem terminar (código ${code}). ${e}`.trim()); }
-        resultado(false, t0, passos, parado ? 'interrompido' : 'parou');
-      }
-      for (const f of m.imgs) fs.rm(f, () => { });
-      proximo();
+    turno = { id: null, t0, passos: 0, ultimo: '', entregou: primeiro, imgs: [...m.imgs] };
+    const txt = envelope(primeiro, m.t, atualizado); primeiro = false;
+    pedir('turn/start', { threadId: sessao, input: entrada(txt, m.imgs), model: MODELO, ...(ESFORCO ? { effort: ESFORCO } : {}) }, (r) => {
+      if (erroDe(r) && turno && !turno.id) { const t = turno; turno = null; texto(`Erro do ${NOME}: ${erroDe(r)}${dica(erroDe(r))}`); resultado(false, t.t0, 0, erroDe(r)); return proximo(); }
+      if (turno && !turno.id) turno.id = r.result?.turn?.id || null;
     });
   }
+
   return {
-    enviar(m) { fila.push(m); proximo(); },
-    interromper() { if (atual) { atual.parado = true; killTree(atual.ch.pid); } },
-    fechar() { if (atual) killTree(atual.ch.pid); },
+    enviar(m) {
+      // Com o turno em andamento, a mensagem entra nele na hora (turn/steer), em vez de esperar o fim.
+      if (!ehCompact(m.t) && turno && !turno.compact && turno.id && ch) {
+        const tid = turno.id, txt = m.t;
+        pedir('turn/steer', { threadId: sessao, expectedTurnId: tid, input: entrada(txt, m.imgs) }, (r) => {
+          if (erroDe(r)) { fila.push(m); proximo(); return; } // o turno acabou antes: vira o próximo turno
+          emit({ type: 'user', message: { role: 'user', content: txt } });
+          if (turno) (turno.imgs ||= []).push(...m.imgs);
+        });
+        return;
+      }
+      fila.push({ ...m, compact: ehCompact(m.t) });
+      if (!ch) abrir(); else proximo();
+    },
+    interromper() {
+      if (!turno) return;
+      turno.parado = true;
+      if (turno.id && ch) pedir('turn/interrupt', { threadId: sessao, turnId: turno.id }, (r) => { if (erroDe(r) && ch) { const v = ch; killTree(v.pid); } });
+      else if (ch) { const v = ch; killTree(v.pid); }
+    },
+    fechar() { if (ch) killTree(ch.pid); },
   };
 }
 

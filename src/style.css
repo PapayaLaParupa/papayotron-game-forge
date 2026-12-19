@@ -398,3 +398,4 @@ pre.diff .hunk { color: var(--muted); display: block; margin-top: 8px; }
 .confete i { position: absolute; top: -20px; border-radius: 2px; animation: confcai linear forwards; }
 @keyframes confcai { 0% { transform: translate(0, 0) rotate(0); opacity: 1; } 85% { opacity: 1; } 100% { transform: translate(var(--deriva), 105vh) rotate(var(--giro)); opacity: 0; } }
 .galcritbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 10px 0 0; padding: 8px 10px; border: 1px solid var(--accent); border-radius: 10px; background: rgba(45,212,191,.08); font-size: 13px; }
+.estbox { padding: 10px 12px; border: 1px solid var(--line2); border-radius: 10px; background: var(--panel2); font-size: 13px; }
