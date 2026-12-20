@@ -54,7 +54,13 @@ Só a vista de frente gera modelos piores. Sempre **frente, lado e costas**:
 ## 6. VFX: sempre a partir de imagem gerada
 
 - A leitura principal de todo efeito (corte, impacto, faísca, fogo, fumaça, explosão, aura, magia, raio, escudo, telegraph, rastro) é **sprite, flipbook ou GIF gerado**, tratado (fundo removido, alpha suave, atlas) e tocado como billboard ou partícula. **Nunca** primitivas ou só shader procedural como efeito principal; shader e malha entram só como complemento.
-- Ataque ou habilidade: se houver IA de vídeo, comece por um **vídeo de referência** do golpe com o efeito visível (câmera do jogo, fundo liso, meia velocidade); leia quadro a quadro quando o efeito nasce e some, forma, cor e camadas; replique sincronizado com a animação. Com orçamento, gere o próprio efeito animado (vídeo do efeito isolado com fundo removido, ou GIF/quadros) e converta em flipbook (`sprites-2d-de-video`).
+- **Regra:** todo efeito do jogo (partícula, ataque, habilidade, impacto, ambiente) usa um gerador de imagem ou de vídeo da lista "Ferramentas disponíveis". Sem nenhum marcado, avise o usuário antes de fazer o efeito; não troque por partícula procedural sem ele aceitar.
+- **Ataque especial ou habilidade com efeito: comece por um vídeo gerado a partir de um print do jogo.**
+  1. Tire um print do jogo com o personagem na pose inicial do golpe, na câmera, na luz e na escala do jogo.
+  2. Gere com a IA de vídeo da lista um clipe curto do golpe com o efeito visível, a partir desse print (imagem → vídeo, meia velocidade se o modelo permitir). Assim o vídeo já vem no ângulo e no tamanho do jogo.
+  3. Guarde o clipe e uma prancha de quadros em `referencias/vfx/<golpe>/` e anote a origem em `.papayotron/assets.json`.
+  4. Leia o vídeo quadro a quadro (quando o efeito nasce e some, forma, cor, camadas, rastro) e recrie no jogo sincronizado com a animação. Com orçamento, gere também o efeito isolado (fundo removido, ou GIF/quadros) e converta em flipbook (`sprites-2d-de-video`).
+  5. Sem IA de vídeo na lista: mande no chat o print e o prompt prontos e sugira que o usuário gere o vídeo na ferramenta dele (por exemplo Seedance ou Dreamina); siga com as outras tarefas e retome quando o vídeo chegar.
 - Confira quadros, loop sem salto, tamanho e leitura na câmera do jogo. Prancha final: efeito no jogo × 2 ou 3 referências do moodboard. Sem orçamento para um efeito, pergunte antes de cair em procedural e marque `PLACEHOLDER`.
 
 ## 7. Texto in-game
