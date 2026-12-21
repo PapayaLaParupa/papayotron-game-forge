@@ -495,7 +495,7 @@ async function saveRound(path) {
 
 // ---------------------------------------------------------------- skills reforçadas na rodada
 // Núcleo do Papayotron: aparecem primeiro. As quatro primeiras vêm marcadas na primeira rodada.
-const SK_PADRAO = ['game-protocol-papayotron', 'criar-jogo', 'assets-e-cenas-3d', 'gerando-assets-papayotron'];
+const SK_PADRAO = ['game-protocol-papayotron', 'criar-jogo', 'assets-e-cenas-3d', 'gerando-assets-papayotron', 'vfx-a-partir-de-video'];
 // Skills que vêm com o app (kit em skills/, instaladas em ~/.claude/skills na primeira abertura).
 const SK_NUCLEO = [...SK_PADRAO, 'brief-de-rodada', 'gerando-assets-de-jogo', 'criacao-de-modelos-detalhados', 'blender-para-jogos', 'sprites-2d-de-video', 'animacao-a-partir-de-video',
   'cartoony-rendering', 'devilmaycry-like', 'revisoes-de-estudio', 'desenvolvedor-de-ideias-de-jogo', 'openrouter', 'novelai'];

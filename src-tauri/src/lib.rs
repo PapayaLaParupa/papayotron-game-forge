@@ -1073,7 +1073,7 @@ fn keep_awake(on: bool) {
 // sempre igual ao normal), senão a cópia embutida na compilação (para quem recebe o app sem a skill).
 const GP_EXTRA: &str = include_str!("../../docs/game-protocol-papayotron.md");
 /// Kit de skills do app (pasta skills/ do repositório): caminho "skill/arquivo" e conteúdo.
-const KIT_FILES: [(&str, &str); 49] = [
+const KIT_FILES: [(&str, &str); 50] = [
     ("animacao-a-partir-de-video/SKILL.md", include_str!("../../skills/animacao-a-partir-de-video/SKILL.md")),
     ("assets-e-cenas-3d/SKILL.md", include_str!("../../skills/assets-e-cenas-3d/SKILL.md")),
     ("assets-e-cenas-3d/references/fachada-modular.md", include_str!("../../skills/assets-e-cenas-3d/references/fachada-modular.md")),
@@ -1122,6 +1122,7 @@ const KIT_FILES: [(&str, &str); 49] = [
     ("novelai/SKILL.md", include_str!("../../skills/novelai/SKILL.md")),
     ("openrouter/SKILL.md", include_str!("../../skills/openrouter/SKILL.md")),
     ("revisoes-de-estudio/SKILL.md", include_str!("../../skills/revisoes-de-estudio/SKILL.md")),
+    ("vfx-a-partir-de-video/SKILL.md", include_str!("../../skills/vfx-a-partir-de-video/SKILL.md")),
     ("sprites-2d-de-video/SKILL.md", include_str!("../../skills/sprites-2d-de-video/SKILL.md"))
 ];
 const KIT_MARK: &str = ".papayotron-kit";

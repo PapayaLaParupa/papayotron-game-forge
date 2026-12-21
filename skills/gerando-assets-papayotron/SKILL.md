@@ -1,6 +1,6 @@
 ---
 name: "gerando-assets-papayotron"
-description: "Versão do Papayotron do guia de geração de assets de jogo (use esta dentro do app Papayotron, no lugar da gerando-assets-de-jogo). Só o método: quando gerar e quando fazer no Blender, portão de qualidade, referências de 3 vistas, VFX a partir de imagem gerada, rig de roupas e partes soltas, cuidados técnicos de imagem, música por prompts e plano de efeitos sonoros. Quais ferramentas existem, como usar cada uma e quanto gastar vêm do app (seções Ferramentas disponíveis e Orçamento por ferramenta do prompt). Use sempre que for criar, gerar ou melhorar qualquer asset de jogo (modelo 3D, prop, personagem, rig, animação, textura, partícula, efeito, sprite, UI, música, efeito sonoro, texto in-game) dentro do Papayotron."
+description: "Versão do Papayotron do guia de geração de assets de jogo (use esta dentro do app Papayotron, no lugar da gerando-assets-de-jogo). Só o método: quando gerar e quando fazer no Blender, portão de qualidade, referências de 3 vistas, screenshots imaginárias da zona, VFX a partir de imagem gerada, rig de roupas e partes soltas, cuidados técnicos de imagem, música por prompts e plano de efeitos sonoros. Quais ferramentas existem, como usar cada uma e quanto gastar vêm do app (seções Ferramentas disponíveis e Orçamento por ferramenta do prompt). Use sempre que for criar, gerar ou melhorar qualquer asset de jogo (modelo 3D, prop, personagem, rig, animação, textura, partícula, efeito, sprite, UI, música, efeito sonoro, texto in-game) dentro do Papayotron."
 ---
 
 # Gerando assets (Papayotron)
@@ -14,7 +14,7 @@ Esta skill diz **como** pensar a geração de cada asset. **Com o quê** e **qua
 
 ## 1. Decidir: fazer à mão (Blender/código) ou gerar
 
-1. Primeiro pergunte se o **Blender por script** (ou código, para 2D e efeitos) resolve bem: hard-surface, arquitetura, props simples, modulares, low-poly, formas geométricas, qualquer coisa em que topologia limpa e controle importam. Se sim, faça e termine.
+1. **VFX e partículas seguem diretamente a seção 6 e a skill `vfx-a-partir-de-video`.** Nos demais assets, avalie se Blender por script ou código para 2D resolve bem, como em arquitetura, objetos modulares e formas geométricas de topologia controlada.
 2. Gere com IA o que é orgânico, detalhado ou caro de modelar: personagens, criaturas, props esculpidos, texturas ricas, concept art.
 3. Entre várias ferramentas que resolvem, a ordem é a das preferências do usuário; sem preferência, a mais barata que dá conta.
 4. Nunca compre créditos, troque de plano ou faça upgrade sem autorização explícita.
@@ -47,21 +47,23 @@ Só a vista de frente gera modelos piores. Sempre **frente, lado e costas**:
 
 - **Modelo que o usuário nomeou: use o ID literalmente**, sem trocar por "equivalente". Na primeira imagem de um modelo pago, gere 1 de teste, veja o custo e informe antes do lote.
 - **Concept de zona** (vista aérea + panorâmica conciliadas, antes do blockout): regras completas na `assets-e-cenas-3d`, etapa 1. Sem texto nem rótulos, nunca imagem de terceiros como entrada.
+- **Screenshots imaginárias da zona** (logo depois da conciliação, valem em toda área, zona ou mapa novo): de 4 a 6 "prints" de como o jogo pronto vai parecer, para servir de referência e inspiração na construção.
+  - Sorteie os pontos por script sobre a aérea conciliada, só onde o jogador pode estar, longe uns dos outros e fora do ponto de vista da panorâmica; pelo menos um perto de um landmark e um num trecho comum (caminho, canto, interior). Para cada ponto, sorteie a direção e use a altura e o FOV da câmera do jogo.
+  - Gerador: a IA de imagem da lista "Ferramentas disponíveis" que aceita imagem de referência (edição), seguindo as preferências de uso do usuário. Passe a aérea conciliada e a panorâmica como referência e descreva o que se vê daquele ponto (frente, fundo e lados, segundo a aérea). Sem IA que aceite referência, use a melhor de texto para imagem da lista e descreva o lugar com mais detalhe.
+  - **O prompt deixa claro que é print de jogo AAA renderizado em 3D.** Base: "in-game screenshot of a AAA video game, 3D render, next-gen graphics, full HD, 8K, ultra detailed PBR materials, physically based lighting, global illumination, volumetric atmosphere, [estilo do moodboard], view from [ponto e direção], [o que aparece no quadro], player camera at [altura], no HUD, no UI, no text, no watermark". Em jogo estilizado, mantenha o estilo do moodboard ("AAA stylized 3D game"), sem puxar para realismo.
+  - Confira se o print respeita a aérea (o que está onde); se contradisser o layout, gere de novo naquele ponto. Sem texto nem HUD.
+  - Guarde em `design/zones/<área>/shots/shot_NN.png` e anote no `ZONE.md` a posição, a direção e a altura da câmera, o prompt e o gerador (e a origem em `.papayotron/assets.json`). Os pontos viram **câmeras fixas** da área: nos prints de acompanhamento, capture o jogo nos mesmos enquadramentos e mostre a prancha print imaginário × jogo.
+  - Use os prints como referência de detalhe, materiais, densidade de props, luz e clima em cada trecho (look, kit, texturas, props, passe de assets). Eles inspiram; o layout continua vindo da aérea conciliada.
 - **Jogo realista:** concept estilizado aprovado pode virar versão live action por edição com referência, mantendo composição e design.
 - **Tipos que você pode gerar:** partículas (spritesheet com alpha), texturas tileáveis e mapas PBR, VFX, cartões de vegetação, decals, céus, sprites e spritesheets, UI (ícones, molduras, HUD), máscaras e utilitários (ruído, ramps, matcaps), concept art.
 - **Cuidados técnicos:** fundo transparente quando o modelo suportar, senão cor chapada fácil de remover e recorte por script; tileável conferida com deslocamento de 50%; potência de 2 (256 a 2048); pós-processo com Pillow/numpy; pastas por tipo (`textures/`, `vfx/`, `particles/`, `references/`).
 
-## 6. VFX: sempre a partir de imagem gerada
+## 6. Efeitos visuais com arte e movimento gerados
 
-- A leitura principal de todo efeito (corte, impacto, faísca, fogo, fumaça, explosão, aura, magia, raio, escudo, telegraph, rastro) é **sprite, flipbook ou GIF gerado**, tratado (fundo removido, alpha suave, atlas) e tocado como billboard ou partícula. **Nunca** primitivas ou só shader procedural como efeito principal; shader e malha entram só como complemento.
-- **Regra:** todo efeito do jogo (partícula, ataque, habilidade, impacto, ambiente) usa um gerador de imagem ou de vídeo da lista "Ferramentas disponíveis". Sem nenhum marcado, avise o usuário antes de fazer o efeito; não troque por partícula procedural sem ele aceitar.
-- **Ataque especial ou habilidade com efeito: comece por um vídeo gerado a partir de um print do jogo.**
-  1. Tire um print do jogo com o personagem na pose inicial do golpe, na câmera, na luz e na escala do jogo.
-  2. Gere com a IA de vídeo da lista um clipe curto do golpe com o efeito visível, a partir desse print (imagem → vídeo, meia velocidade se o modelo permitir). Assim o vídeo já vem no ângulo e no tamanho do jogo.
-  3. Guarde o clipe e uma prancha de quadros em `referencias/vfx/<golpe>/` e anote a origem em `.papayotron/assets.json`.
-  4. Leia o vídeo quadro a quadro (quando o efeito nasce e some, forma, cor, camadas, rastro) e recrie no jogo sincronizado com a animação. Com orçamento, gere também o efeito isolado (fundo removido, ou GIF/quadros) e converta em flipbook (`sprites-2d-de-video`).
-  5. Sem IA de vídeo na lista: mande no chat o print e o prompt prontos e sugira que o usuário gere o vídeo na ferramenta dele (por exemplo Seedance ou Dreamina); siga com as outras tarefas e retome quando o vídeo chegar.
-- Confira quadros, loop sem salto, tamanho e leitura na câmera do jogo. Prancha final: efeito no jogo × 2 ou 3 referências do moodboard. Sem orçamento para um efeito, pergunte antes de cair em procedural e marque `PLACEHOLDER`.
+- Leia `vfx-a-partir-de-video` antes do primeiro efeito, inclusive em 3D. Liste efeitos e reserve orçamento para o material que chegará ao jogo. Inclua essa regra nas tarefas da ponte. Teste um exemplo na câmera do jogo antes de produzir o lote.
+- Para ataques especiais e habilidades com efeito, capture a pose inicial na câmera e na luz do jogo e gere o vídeo do ataque. Guarde print, prompt, clipe e prancha em `referencias/vfx/<golpe>/`. Se faltar ferramenta de vídeo, entregue o print e o prompt ao usuário para geração externa e registre a dependência.
+- Para o efeito jogável, use quadros extraídos do clipe quando separáveis, vídeo ou GIF isolado, sequência ou camadas específicas geradas por IA. Se a ferramenta só gerar imagens, peça estados coerentes para montar a animação. Respeite o tempo de contato. Código faz recorte, reprodução e integração. Uma animação procedural com textura genérica ou vídeo usado só de inspiração não atende.
+- Confira origem, atlas, índices, cena e reprodução em gameplay. Registre no manifesto e na varredura. Sem orçamento ou ferramenta, deixe pendente, proponha uma rota viável e avance nas demais tarefas. Uma substituição procedural exige autorização expressa do usuário para o item.
 
 ## 7. Texto in-game
 
