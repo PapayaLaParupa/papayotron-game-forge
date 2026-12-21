@@ -19,9 +19,9 @@ Regras de ativação:
 
 Para os detalhes de Normal a Máximo+++ (cadência de revisão, escalonamento, regra de parada), leia `references/levels.md` (os apelidos entre parênteses nos títulos de lá estão aposentados; ignore). O Legendary usa as regras do Máximo desse arquivo (e os fluxos de Máximo de `complexity.md`, `polish.md` e `expansion.md`), trocando Opus por Fable 5.2 e o esforço pelo do grau. Esse arquivo **não** descreve o Master nem o Studio: para eles valem a tabela acima e as seções "Nível Master" e "Nível Studio", que prevalecem sobre qualquer referência.
 
-## Nível Master (Fable 5.2 + Opus 5.5)
+## Nível Master (Fable 5.2 + Opus 5.6)
 
-Objetivo: a mesma estrutura do **Alto**, com os papéis promovidos. **Fable 5.2 planeja, dirige, revisa e pontua; Opus 5.5 executa.** Fable é o agente criativo e o arquiteto do projeto e nunca põe a mão no jogo. Sonnet não entra na execução. Qualidade e identidade criativa pesam mais que economia.
+Objetivo: a mesma estrutura do **Alto**, com os papéis promovidos. **Fable 5.2 planeja, dirige, revisa e pontua; Opus 5.6 executa.** Fable é o agente criativo e o arquiteto do projeto e nunca põe a mão no jogo. Sonnet não entra na execução. Qualidade e identidade criativa pesam mais que economia.
 
 ### Como montar
 

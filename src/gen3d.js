@@ -75,7 +75,7 @@ async function tripoMcp({ imgs, faces, rig, saida }) {
     `Download: tripo_get_model_asset com o model_id final; baixe o model_url (GLB) com curl --http2 -L --fail -sS -o "${saida.replace(/\\/g, '/')}" "<model_url>".`,
     'Responda no fim com UMA linha JSON e nada depois dela: {"ok":true,"arquivo":"<caminho salvo>","model_id":"...","task_id":"..."} ou, se algo falhar (inclusive MCP sem autenticação, sem créditos ou ferramenta ausente), {"ok":false,"error":"<motivo curto em português>","task_id":"<se houver>"}.',
   ].filter(Boolean).join('\n\n');
-  const texto = await call('claude_oneshot', { cwd: dirname(saida), model: 'claude-sonnet-5-5', prompt, tools: ['mcp__tripo', 'Bash(curl:*)', 'Bash(sleep:*)'] });
+  const texto = await call('claude_oneshot', { cwd: dirname(saida), model: 'claude-sonnet-5-6', prompt, tools: ['mcp__tripo', 'Bash(curl:*)', 'Bash(sleep:*)'] });
   const m = [...String(texto).matchAll(/\{[^{}]*"ok"\s*:[^{}]*\}/g)].pop();
   let r = null; try { r = m ? JSON.parse(m[0]) : null; } catch { }
   if (!r) throw 'Tripo (MCP): resposta sem resultado. ' + String(texto).slice(-300);

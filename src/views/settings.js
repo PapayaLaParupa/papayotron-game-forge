@@ -12,7 +12,7 @@ export async function settingsView() {
   const sdk = h('input', { value: s.sogni_sdk, placeholder: 'vazio = o SDK que o app instala', style: { width: '100%' } });
   const mdir = h('input', { value: s.media_dir || '', style: { width: '100%' } });
   const linked = h('textarea', { rows: 4, value: (s.linked || []).join('\n'), style: { width: '100%' } });
-  const model = select(MODELS, s.default_model || 'claude-opus-5-5');
+  const model = select(MODELS, s.default_model || 'claude-opus-5-6');
   const win = select([['200k', '200 mil tokens (recomendado)'], ['300k', '300 mil'], ['500k', '500 mil'], ['auto', 'Automático de cada IA (o Opus só condensa perto de 1 milhão: caro)']], s.compact_window || '200k');
   const contract = await call('contract_text');
   // Limite de 5 h: em que % pedir a pausa segura e se retoma sozinho depois do reset.

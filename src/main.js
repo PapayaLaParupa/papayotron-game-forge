@@ -44,6 +44,14 @@ export async function go(route, extra = {}) {
 export async function saveSettings() { await call('save_settings', { settings: app.settings }); }
 
 app.settings = await call('get_settings');
+// Modelos trocados de versão: o que estava salvo com o id antigo passa para o novo (perfis, papéis, padrão, crítico e projetos).
+{
+  const TROCA = { 'claude-opus-5-5': 'claude-opus-5-6', 'claude-sonnet-5-5': 'claude-sonnet-5-6' };
+  const re = new RegExp(Object.keys(TROCA).join('|'), 'g');
+  const antes = JSON.stringify(app.settings), depois = antes.replace(re, (x) => TROCA[x]);
+  if (depois !== antes) { app.settings = JSON.parse(depois); saveSettings().catch(() => { }); }
+  for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i), v = localStorage.getItem(k); if (k.startsWith('model:') && TROCA[v]) localStorage.setItem(k, TROCA[v]); }
+}
 initClaudeEvents();
 go('library');
 // Primeira abertura: pergunta quais ferramentas a pessoa tem. Depois, só regrava ferramentas.md (vale para todos os projetos).

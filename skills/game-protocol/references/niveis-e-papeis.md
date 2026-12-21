@@ -16,14 +16,14 @@ Níveis: **Normal**, **Médio**, **Alto**, **Máximo**. Sonnet, Opus ou Fable n�
 
 Acima de Máximo existem três **modificadores de esforço**, só no Claude Code: **Máximo+** (esforço xhigh), **Máximo++** (esforço max) e **Máximo+++** (ultracode: orquestração automática de workflows com muitos subagentes). Dividem o trabalho como o Máximo (Opus executa tudo); mudam só o esforço de raciocínio e o gasto. Detalhes e regras de custo em `references/levels.md`.
 
-**Legendary** é o Máximo com o **Fable 5.2 no lugar do Opus**: Fable planeja, executa tudo e revisa em passe separado, com as mesmas regras, ciclos, gates e regra de parada do Máximo. Motivo: o Fable 5.2 em esforço alto tem a mesma capacidade do Opus 5.5 em esforço max por cerca de metade do custo. Três graus de esforço:
+**Legendary** é o Máximo com o **Fable 5.2 no lugar do Opus**: Fable planeja, executa tudo e revisa em passe separado, com as mesmas regras, ciclos, gates e regra de parada do Máximo. Motivo: o Fable 5.2 em esforço alto tem a mesma capacidade do Opus 5.6 em esforço max por cerca de metade do custo. Três graus de esforço:
 - **Legendary:** Fable 5.2 em esforço **high** (alto).
 - **Legendary+:** Fable 5.2 em esforço **xhigh**.
 - **Legendary++:** Fable 5.2 em esforço **max**.
 
 Roda com a sessão em Fable 5.2 (no Claude Code, `/model` e `/effort`; xhigh e max só no Claude Code). Se a sessão não estiver em Fable, diga uma vez: "Este nível pede o Fable 5.2 como modelo da sessão (esforço <high | xhigh | max>). Troque o modelo e responda 'continuar'." Subagentes executores e o revisor em passe separado também em Fable 5.2; Sonnet, Haiku e Opus não entram. O grau Agressivo combina normalmente (ex.: "Polimento: Legendary+, Agressivo").
 
-No topo ficam o **Master** (Fable 5.2 é o agente criativo e arquiteto; Opus 5.5 executa), o **Master+** (o Master em que o Fable também põe a mão no que o Opus executa no Alto: animações, modelos de destaque e bloqueios) e o **Studio** (o Master com o Opus em ultracode: Fable dirige um estúdio de vários Opus em paralelo). Regras completas em `niveis-master-studio.md`.
+No topo ficam o **Master** (Fable 5.2 é o agente criativo e arquiteto; Opus 5.6 executa), o **Master+** (o Master em que o Fable também põe a mão no que o Opus executa no Alto: animações, modelos de destaque e bloqueios) e o **Studio** (o Master com o Opus em ultracode: Fable dirige um estúdio de vários Opus em paralelo). Regras completas em `niveis-master-studio.md`.
 
 Ordem: Normal < Médio < Alto < Máximo < Máximo+ < Máximo++ < Máximo+++ < Legendary < Legendary+ < Legendary++ < Master < Master+ < Studio.
 
@@ -66,8 +66,8 @@ Ver `niveis-master-studio.md`.
 
 # Papéis dos modelos
 
-- **Sonnet 5.5, sessão principal:** executor padrão. Programa, depura, pesquisa, usa terminal e navegador, produz conteúdo, integra e testa.
-- **Opus 5.5:** diretor e revisor. Planeja trabalhos grandes e ambíguos, define metas de qualidade, joga e avalia, faz revisão adversarial e resolve bloqueios. No Claude Code, entra pelos subagentes `game-reviewer` (somente leitura) e `opus-builder` (executa). No Master e no Studio, Opus vira o executor.
+- **Sonnet 5.6, sessão principal:** executor padrão. Programa, depura, pesquisa, usa terminal e navegador, produz conteúdo, integra e testa.
+- **Opus 5.6:** diretor e revisor. Planeja trabalhos grandes e ambíguos, define metas de qualidade, joga e avalia, faz revisão adversarial e resolve bloqueios. No Claude Code, entra pelos subagentes `game-reviewer` (somente leitura) e `opus-builder` (executa). No Master e no Studio, Opus vira o executor.
 - **Fable 5.2:** no **Legendary**, ocupa o lugar do Opus do Máximo: planeja, executa tudo e revisa em passe separado. No Master, no Master+ e no Studio, é o agente criativo e arquiteto do projeto: direção criativa, arquitetura, planejamento, revisão e pontuação. **No Master e no Studio, Fable nunca executa** (no Master+, só as frentes da seção "Nível Master+" de `niveis-master-studio.md`): não escreve nem edita código, cenas, assets ou arquivos do jogo, não roda builds nem gera assets. A única coisa que Fable escreve são os documentos de direção (`design/MASTER_BRIEF.md`, a curadoria do moodboard em `design/refs/REFS.md`, as decisões de conciliação em `design/zones/<zona>/ZONE.md` e as revisões). Se uma correção parecer "rápida demais para delegar", ela ainda vai para o Opus.
 - **Haiku 4.5:** opcional, só para tarefas triviais e mecânicas (formatação, conversões). Na dúvida, use Sonnet. Não entra no Master nem no Studio.
 

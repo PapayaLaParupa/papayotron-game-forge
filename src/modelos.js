@@ -33,7 +33,7 @@ export const PAPEIS = [
   ['extra', 'Força extra', 'Até 2 agentes a mais quando uma frente atrasa, trava depois de 2 tentativas ou não cabe no tempo.', () => 'Gemini Neon high com o Antigravity; senão, o executor'],
 ];
 export const CLIS = [['', 'Padrão do nível'], ['claude', 'Claude'], ['agy', 'Antigravity (Gemini)'], ['codex', 'ChatGPT (Codex)'], ['opencode', 'OpenCode']];
-const CLAUDE = [['claude-opus-5-5', 'Opus 5.5'], ['claude-fable-5-2', 'Fable 5.2'], ['claude-sonnet-5-5', 'Sonnet 5.5'], ['claude-haiku-5-5', 'Haiku 5.5']];
+const CLAUDE = [['claude-opus-5-6', 'Opus 5.6'], ['claude-fable-5-2', 'Fable 5.2'], ['claude-sonnet-5-6', 'Sonnet 5.6'], ['claude-haiku-5-5', 'Haiku 5.5']];
 const ESF = { claude: [['', 'esforço padrão'], ['low', 'baixo'], ['medium', 'médio'], ['high', 'alto'], ['xhigh', 'muito alto'], ['max', 'máximo']],
   codex: [['', 'esforço padrão'], ['low', 'baixo'], ['medium', 'médio'], ['high', 'alto'], ['xhigh', 'muito alto']] };
 const nomeCli = (c) => (CLIS.find((x) => x[0] === c) || CLIS[0])[1];
@@ -82,7 +82,7 @@ async function carregarListas() {
 /** Linha de um papel: CLI, modelo, esforço/provedor. v é o objeto salvo do papel (muda no lugar). */
 function linhaPapel(v, salvar, repaint, padrao) {
   const cli = v.cli || '';
-  const parts = [select(CLIS, cli, (x) => { v.cli = x; v.modelo = x === 'claude' ? 'claude-opus-5-5' : ''; v.esforco = ''; v.provedor = ''; salvar(); repaint(); })];
+  const parts = [select(CLIS, cli, (x) => { v.cli = x; v.modelo = x === 'claude' ? 'claude-opus-5-6' : ''; v.esforco = ''; v.provedor = ''; salvar(); repaint(); })];
   if (cli) {
     const lista = (listas && listas[cli]) || [];
     const dl = 'dl-' + Math.random().toString(36).slice(2);
@@ -113,7 +113,7 @@ function linhaAgentes(arr, salvar, repaint, padrao, unico) {
         onchange: (e) => { v.quando = e.target.value.trim(); salvar(); } }),
       h('button.btn.small.ghost', { title: 'Tirar este modelo do papel', onclick: () => { arr.splice(i, 1); salvar(); repaint(); } }, '✕')))));
   if (!unico) box.append(h('button.btn.small.ghost', { style: { alignSelf: 'flex-start' }, title: 'Outro modelo no mesmo papel (ex.: Opus e Astra dividindo a execução por área)',
-    onclick: () => { arr.push({ cli: 'claude', modelo: 'claude-opus-5-5', esforco: '', quando: '' }); salvar(); repaint(); } }, icon('plus', 12), 'Outro modelo neste papel'));
+    onclick: () => { arr.push({ cli: 'claude', modelo: 'claude-opus-5-6', esforco: '', quando: '' }); salvar(); repaint(); } }, icon('plus', 12), 'Outro modelo neste papel'));
   return box;
 }
 
@@ -226,7 +226,7 @@ export function modelosView() {
             h('input', { type: 'checkbox', checked: !x.modos || x.modos.includes(md), onchange: (e) => { const s = new Set(x.modos || MODOS); e.target.checked ? s.add(md) : s.delete(md); x.modos = [...s]; salvar(); } }), md))),
           alvosExtra(x)),
         h('div', null, linhaAgentes(x.agentes, salvar, paint), h('button.btn.small.ghost', { style: { marginTop: '6px' }, onclick: () => { m.extras.splice(i, 1); salvar(); paint(); } }, 'Tirar papel')))),
-      h('button.btn.small', { onclick: () => { m.extras.push({ nome: '', quando: '', agentes: [{ cli: 'claude', modelo: 'claude-sonnet-5-5', esforco: '', quando: '' }] }); salvar(); paint(); } }, icon('plus', 12), 'Papel próprio geral')];
+      h('button.btn.small', { onclick: () => { m.extras.push({ nome: '', quando: '', agentes: [{ cli: 'claude', modelo: 'claude-sonnet-5-6', esforco: '', quando: '' }] }); salvar(); paint(); } }, icon('plus', 12), 'Papel próprio geral')];
   }
   function paintPerfil(m, pf) {
     const pad = (k) => PAPEIS.find(([c]) => c === k)?.[3](pf.base);

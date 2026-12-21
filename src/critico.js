@@ -9,8 +9,8 @@ export const CRITICO_MODELOS = [
   ['gemini-4-carbon-medium', 'Gemini 4 Carbon médio (cota do Google)'],
   ['gemini-4-neon-high', 'Gemini 4 Neon alto (mais exigente, cota do Google)'],
   ['claude-haiku-5-5', 'Claude Haiku 5.5 (cota do Claude)'],
-  ['claude-sonnet-5-5', 'Claude Sonnet 5.5 (cota do Claude)'],
-  ['claude-opus-5-5', 'Claude Opus 5.5 (cota do Claude)'],
+  ['claude-sonnet-5-6', 'Claude Sonnet 5.6 (cota do Claude)'],
+  ['claude-opus-5-6', 'Claude Opus 5.6 (cota do Claude)'],
   ['claude-fable-5-2', 'Claude Fable 5.2 (cota do Claude)'],
 ];
 const IMG = /\.(png|jpe?g|webp)$/i;

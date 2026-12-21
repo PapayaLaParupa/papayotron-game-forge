@@ -211,7 +211,7 @@ async function importWizard() {
   const dir = h('input', { value: dflt, placeholder: 'Pasta que contém seus jogos (ex.: D:\\Jogos)', style: { flex: 1 } });
   const single = h('input', { placeholder: 'ou o caminho de um projeto específico', style: { width: '100%' } });
   const list = h('div', { style: { maxHeight: '300px', overflow: 'auto', margin: '8px 0 14px' } });
-  const model = select(MODELS, app.settings.default_model || 'claude-opus-5-5');
+  const model = select(MODELS, app.settings.default_model || 'claude-opus-5-6');
   const picks = new Set();
   const scan = async () => {
     localStorage.setItem('scan-dir', dir.value.trim());

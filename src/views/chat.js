@@ -9,7 +9,7 @@ import { criticoFila } from '../critico.js';
 import { estruturaCfg, estruturaVale, montarRastreio, lerRastreio, secoesFaltando, docEstrutura, nomeRastreio, nomeBrief } from '../estrutura.js';
 import { dentroDaPausa, fimDaPausa, rodadaTerminou, temRelatorio, podeComecar, ultimaRodada } from '../maratona-core.js';
 
-export const MODELS = [['claude-opus-5-5', 'Opus 5.5'], ['claude-fable-5-2', 'Fable 5.2'], ['claude-sonnet-5-5', 'Sonnet 5.5'], ['claude-haiku-5-5', 'Haiku 5.5']];
+export const MODELS = [['claude-opus-5-6', 'Opus 5.6'], ['claude-fable-5-2', 'Fable 5.2'], ['claude-sonnet-5-6', 'Sonnet 5.6'], ['claude-haiku-5-5', 'Haiku 5.5']];
 // "gemini-4-neon-high" -> "Neon alto" (selo das delegações no painel).
 const EFFORT_PT = { low: 'baixo', medium: 'médio', high: 'alto', xhigh: 'máximo' };
 export const geminiShort = (id) => {
@@ -25,7 +25,7 @@ const MODELO_PADRAO = { codex: 'gpt-6.3-astra', agy: 'gemini-4-neon-high' };
 export const motorDe = (path) => localStorage.getItem('engine:' + path) || app.settings.chat_engine || 'claude';
 const kModelo = (path, m = motorDe(path)) => (m === 'claude' ? 'model:' : `model:${m}:`) + path;
 const kEsforco = (path, m = motorDe(path)) => (m === 'claude' ? 'effort:' : `effort:${m}:`) + path;
-const modeloDe = (path, m = motorDe(path)) => localStorage.getItem(kModelo(path, m)) || (m === 'claude' ? app.settings.default_model || 'claude-opus-5-5' : (listasMotor[m]?.[0]?.[0] || MODELO_PADRAO[m]));
+const modeloDe = (path, m = motorDe(path)) => localStorage.getItem(kModelo(path, m)) || (m === 'claude' ? app.settings.default_model || 'claude-opus-5-6' : (listasMotor[m]?.[0]?.[0] || MODELO_PADRAO[m]));
 // Modelos das contas (Codex: ~/.codex/models_cache.json; Antigravity: agy models).
 const listasMotor = { claude: MODELS, codex: [], agy: [], codexEsf: {} };
 let listasCarregadas = null;
