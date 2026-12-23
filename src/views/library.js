@@ -2,6 +2,7 @@ import { call, fileUrl, join, isTauri } from '../api.js';
 import { h, clear, icon, modal, toast, field, select, slug } from '../ui.js';
 import { app, go, saveSettings } from '../main.js';
 import { sendMessage, st, MODELS } from './chat.js';
+import { deleteProjectDialog } from './move.js';
 
 let mode = localStorage.getItem('lib-mode') || 'grade';
 let sel = 0;
@@ -50,7 +51,7 @@ export async function libraryView() {
       const t = p.meta.titulo || p.folder, cov = img(p, 'capa');
       grid.append(h('div.card', null,
         h('div.cover', { style: cov ? { backgroundImage: `url("${cov}")` } : null, ondblclick: () => openProject(p) }, cov ? null : h('span.initials', null, initials(t))),
-        h('div.info', null, h('div.row', null, h('h2', null, t), st(p.path).running ? h('span.pill.tag-ia', null, h('span.dot'), ' IA trabalhando') : null, p.linked ? h('span.pill', { title: p.path }, 'vinculado') : null), h('p', null, p.meta.descricao || 'Sem descrição ainda. A IA preenche depois.')),
+        h('div.info', null, h('div.row', null, h('h2', null, t), st(p.path).running ? h('span.pill.tag-ia', null, h('span.dot'), ' IA trabalhando') : null, p.linked ? h('span.pill', { title: p.path }, 'vinculado') : null, h('div.grow'), h('button.btn.ghost.small.danger', { title: 'Excluir projeto', onclick: () => deleteProjectDialog(p) }, icon('trash', 15))), h('p', null, p.meta.descricao || 'Sem descrição ainda. A IA preenche depois.')),
         h('div.acts', null,
           h('button.btn', { onclick: () => openProject(p) }, icon('edit', 16), 'Editar'),
           h('button.btn.primary', { onclick: () => playOrBuild(p, 'jogar') }, icon('play', 16), 'Jogar'),
@@ -75,7 +76,8 @@ export async function libraryView() {
       h('div.row', null,
         h('button.btn.primary', { onclick: () => playOrBuild(p, 'jogar') }, icon('play', 16), 'Jogar'),
         h('button.btn', { onclick: () => openProject(p) }, icon('edit', 16), 'Editar'),
-        h('button.btn', { onclick: () => playOrBuild(p, 'build') }, icon('build', 16), 'Build')));
+        h('button.btn', { onclick: () => playOrBuild(p, 'build') }, icon('build', 16), 'Build'),
+        h('button.btn.danger', { title: 'Excluir projeto', onclick: () => deleteProjectDialog(p) }, icon('trash', 16))));
     [...strip.children].forEach((c, i) => c.classList.toggle('sel', i === sel));
     strip.children[sel]?.scrollIntoView({ inline: 'center', behavior: 'smooth', block: 'nearest' });
   };
@@ -87,7 +89,7 @@ export async function libraryView() {
   wrap.append(sc);
   const key = (e) => {
     if (!sc.isConnected) return document.removeEventListener('keydown', key);
-    if (e.target.matches('input,textarea,select')) return;
+    if (e.target.matches('input,textarea,select') || document.querySelector('.modal')) return;
     if (e.key === 'ArrowRight') { sel = (sel + 1) % projects.length; paint(); }
     if (e.key === 'ArrowLeft') { sel = (sel - 1 + projects.length) % projects.length; paint(); }
     if (e.key === 'Enter') playOrBuild(projects[sel], 'jogar');

@@ -1913,15 +1913,66 @@ async fn move_project(app: AppHandle, sessions: State<'_, Sessions>, from: Strin
             let _ = copy_tree(&cs, &cd, &mut ctx);
         }
         if !removed && recycle {
-            let script = "Add-Type -AssemblyName Microsoft.VisualBasic; [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteDirectory($env:PAPAYO_DEL, 'OnlyErrorDialogs', 'SendToRecycleBin')";
-            let st = Command::new("powershell").args(["-NoProfile", "-Command", script]).env("PAPAYO_DEL", &from).status();
+            let r = para_lixeira(&from);
             removed = !src.exists();
-            if !removed {
-                aviso = format!("A cópia nova está pronta, mas a pasta antiga não foi para a Lixeira ({}). Apague {from} à mão quando puder.", st.map(|s| s.to_string()).unwrap_or_else(|e| e.to_string()));
+            if let Err(e) = r {
+                aviso = format!("A cópia nova está pronta, mas a pasta antiga continua em {from}. {e}");
             }
         }
         Ok(json!({ "path": to, "bytes": total, "files": nfiles, "fixed": fixed, "removed": removed, "aviso": aviso }))
     }).await.map_err(|e| e.to_string())?
+}
+
+// ---------------------------------------------------------------- excluir projeto
+/// Manda uma pasta para a Lixeira. Com AllDialogs o Windows pergunta antes de apagar de vez o que não
+/// couber na Lixeira (com OnlyErrorDialogs ele apagava sem perguntar).
+fn para_lixeira(path: &str) -> Result<(), String> {
+    let script = "Add-Type -AssemblyName Microsoft.VisualBasic; [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteDirectory($env:PAPAYO_DEL, 'AllDialogs', 'SendToRecycleBin')";
+    let st = hide(Command::new("powershell").args(["-NoProfile", "-Command", script]).env("PAPAYO_DEL", path)).status().map_err(|e| e.to_string())?;
+    if Path::new(path).exists() {
+        return Err(format!("A pasta não foi para a Lixeira (cancelado, ou algum arquivo está aberto: feche o Godot e o jogo). {st}"));
+    }
+    Ok(())
+}
+/// Travas da exclusão: só some uma pasta que seja um projeto, nunca um local de projetos nem pasta pessoal.
+fn pode_excluir(path: &str, roots: &[String], linked: &[String], home: &str) -> Result<(), String> {
+    let low = |s: &str| s.trim().to_lowercase().replace('/', "\\").trim_end_matches('\\').to_string();
+    let p = low(path);
+    let src = Path::new(path);
+    if !src.is_absolute() || p.split('\\').any(|c| c == ".." || c == ".") {
+        return Err("Caminho inválido.".into());
+    }
+    if !src.is_dir() {
+        return Err("A pasta deste projeto não foi encontrada.".into());
+    }
+    let parent = p.rsplit_once('\\').map(|x| x.0.to_string()).unwrap_or_default();
+    let dentro = |outro: &str| low(outro) == p || low(outro).starts_with(&(p.clone() + "\\"));
+    let h = low(home);
+    // pasta pessoal, Documentos, Área de Trabalho etc. (e os pais delas)
+    if parent.is_empty() || (!h.is_empty() && (dentro(home) || parent == h || parent == format!("{h}\\onedrive"))) {
+        return Err("Esta é uma pasta do sistema ou pessoal. O app não a exclui.".into());
+    }
+    if roots.iter().any(|r| dentro(r)) {
+        return Err("Esta pasta é (ou contém) um local de projetos. O app não a exclui.".into());
+    }
+    let contem_outro = linked.iter().any(|l| low(l) != p && dentro(l))
+        || fs::read_dir(src).map(|rd| rd.flatten().any(|e| e.path().join(".papayotron").is_dir())).unwrap_or(false);
+    if contem_outro {
+        return Err("Há outros projetos dentro desta pasta. Mova-os antes de excluir.".into());
+    }
+    if !src.join(".papayotron").is_dir() && !roots.iter().any(|r| low(r) == parent) {
+        return Err("Isto não parece um projeto do Papayotron.".into());
+    }
+    Ok(())
+}
+#[tauri::command]
+async fn delete_project(sessions: State<'_, Sessions>, path: String) -> Result<(), String> {
+    // Encerra a conversa parada deste projeto (o processo segura a pasta).
+    let s = get_settings();
+    let home = std::env::var("USERPROFILE").unwrap_or_default();
+    pode_excluir(&path, &s.roots, &s.linked, &home)?;
+    claude_stop(sessions, path.clone());
+    tauri::async_runtime::spawn_blocking(move || para_lixeira(&path)).await.map_err(|e| e.to_string())?
 }
 
 /// Duplica um projeto numa pasta irmã (ou em outro lugar), para rodar a mesma base com outra IA.
@@ -2118,7 +2169,7 @@ pub fn run() {
             gemx, gemx_target, gemx_install, gemini, gemini_today, keep_awake, list_skills, list_drives, dir_stats, move_project,
             hist_estimate, hist_snapshot, hist_log, hist_changes, hist_diff, hist_blob, hist_restore,
             gen3d, claude_oneshot, copy_file, assets_scan, gallery_add, novelai,
-            skill_status, skill_reinstall, app_data_dir, detect_tools, agentes, sogni_install, duplicate_project
+            skill_status, skill_reinstall, app_data_dir, detect_tools, agentes, sogni_install, duplicate_project, delete_project
         ])
         .build(tauri::generate_context!())
         .expect("erro ao iniciar o Papayotron")
@@ -2135,6 +2186,36 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn excluir_so_apaga_pasta_de_projeto() {
+        let b = std::env::temp_dir().join(format!("papayo-excluir-{}", std::process::id()));
+        let d = |r: &str| { let p = b.join(r); std::fs::create_dir_all(&p).unwrap(); p.to_string_lossy().to_string() };
+        let home = d("casa");
+        let docs = d("casa/Documents");
+        d("casa/Documents/.papayotron");
+        let root = d("casa/Documents/Jogos");
+        let jogo = d("casa/Documents/Jogos/jogo");
+        d("casa/Documents/Jogos/jogo/.papayotron");
+        let solto = d("outro/solto");
+        let junto = d("outro/colecao");
+        d("outro/colecao/a/.papayotron");
+        d("outro/colecao/.papayotron");
+        let vinc = d("outro/vinculado");
+        d("outro/vinculado/.papayotron");
+        let roots = vec![root.clone()];
+        let linked = vec![vinc.clone()];
+        let ok = |p: &str| super::pode_excluir(p, &roots, &linked, &home).is_ok();
+        assert!(ok(&jogo), "projeto no local de projetos");
+        assert!(ok(&vinc), "projeto vinculado");
+        assert!(!ok(&root), "local de projetos");
+        assert!(!ok(&docs), "Documentos");
+        assert!(!ok(&home), "pasta pessoal");
+        assert!(!ok(&solto), "pasta que não é projeto");
+        assert!(!ok(&junto), "pasta com outro projeto dentro");
+        assert!(!ok("C:\\"), "raiz do disco");
+        assert!(!ok(&format!("{jogo}\\..")), "caminho com ..");
+        std::fs::remove_dir_all(&b).unwrap();
+    }
     #[test]
     fn compact_tokens_expande_sufixos() {
         assert_eq!(super::compact_tokens("200k"), "200000");

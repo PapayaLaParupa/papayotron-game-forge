@@ -97,6 +97,55 @@ async function relink(old, neu) {
   forgetState(old);
 }
 
+// Excluir: a pasta do projeto vai para a Lixeira. Projeto vinculado (importado) pode só sair da biblioteca.
+export function deleteProjectDialog(p) {
+  if (st(p.path).running) return toast('A IA está trabalhando neste projeto. Espere ela terminar ou clique em Interromper antes de excluir.', 'bad');
+  const titulo = p.meta?.titulo || basename(p.path);
+  const vinculado = !underRoot(p.path) && (app.settings.linked || []).some(x => low(x) === low(p.path));
+  const size = h('span.dim', null, 'calculando o tamanho…');
+  call('dir_stats', { path: p.path }).then(r => { size.textContent = `${gb(r.bytes)} · ${r.files.toLocaleString('pt-BR')} arquivos`; });
+  // Projeto importado mora na pasta original do usuário: apagar a pasta só se ele marcar.
+  const apagar = h('input', { type: 'checkbox', checked: !vinculado, onchange: () => paint() });
+  const texto = h('p', null);
+  let busy = false;
+  const m = modal(`Excluir "${titulo}"`, h('div', null,
+    h('p', null, h('b', null, 'Pasta: '), p.path, h('br'), size),
+    vinculado ? h('label.row', { style: { gap: '8px', alignItems: 'flex-start', margin: '10px 0' } }, apagar,
+      h('span', null, 'Mandar também a pasta do projeto para a Lixeira')) : null,
+    texto),
+    [{ label: 'Excluir', primary: true, run: async () => {
+      if (busy) return false;
+      if (st(p.path).running) { toast('A IA começou a trabalhar neste projeto. Espere ou interrompa antes.', 'bad'); return false; }
+      busy = true;
+      const btn = m.box.querySelector('.modal-foot button'); btn.disabled = true; btn.textContent = 'Excluindo…';
+      try {
+        if (apagar.checked) await call('delete_project', { path: p.path });
+        else await call('claude_stop', { project: p.path }).catch(() => { });
+      } catch (e) { busy = false; btn.disabled = false; paint(); toast(String(e), 'bad'); return false; }
+      await unlink(p.path);
+      m.close();
+      toast(apagar.checked ? `"${titulo}" foi para a Lixeira.` : `"${titulo}" saiu da biblioteca. A pasta continua no lugar.`, 'ok');
+      go('library');
+      return false;
+    } }]);
+  function paint() {
+    texto.textContent = apagar.checked
+      ? 'A pasta inteira (jogo, assets, kanban, Intel, Lorebook e histórico de versões) vai para a Lixeira do Windows. Se não couber nela, o Windows pergunta antes de apagar de vez. Feche o Godot e o jogo deste projeto antes.'
+      : 'O projeto sai da biblioteca e a pasta fica onde está. Dá para importar de novo depois.';
+    const btn = m?.box.querySelector('.modal-foot button'); if (btn) btn.textContent = apagar.checked ? 'Mandar para a Lixeira' : 'Tirar da biblioteca';
+  }
+  paint();
+}
+// Tira o vínculo e o que o app guardava só deste projeto (chaves "algo:<caminho>").
+async function unlink(path) {
+  const s = app.settings;
+  s.linked = (s.linked || []).filter(x => low(x) !== low(path));
+  await saveSettings();
+  for (const k of Object.keys(localStorage)) if (k === path || k.endsWith(':' + path)) localStorage.removeItem(k);
+  forgetState(path);
+  if (app.project && low(app.project.path) === low(path)) app.project = null; // some o atalho "Projeto" da barra lateral
+}
+
 // Duplicar: uma ou mais cópias do projeto, cada uma com nome e IA principal próprios (ex.: a mesma base
 // feita por Claude, ChatGPT e Antigravity). A cópia começa com chat novo e sem o histórico de versões.
 const IAS = [['', 'a mesma do original'], ['claude', 'Claude'], ['codex', 'ChatGPT (Codex)'], ['agy', 'Antigravity']];

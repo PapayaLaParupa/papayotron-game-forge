@@ -7,7 +7,7 @@ import { pagesView } from './pages.js';
 import { viewerView } from './viewer3d.js';
 import { filesView } from './files.js';
 import { playOrBuild, startImport } from './library.js';
-import { moveProjectDialog, duplicateProjectDialog } from './move.js';
+import { moveProjectDialog, duplicateProjectDialog, deleteProjectDialog } from './move.js';
 import { assetsView } from './assets.js';
 import { galleryView } from './gallery.js';
 import { historyView } from './history.js';
@@ -58,6 +58,7 @@ export async function projectView() {
     h('button.btn.small', { onclick: () => call('open_path', { path: p.path }) }, icon('folder', 14), 'Pasta'),
     h('button.btn.small', { title: 'Mover o projeto para outra pasta ou disco (ex.: HD externo)', onclick: () => moveProjectDialog(p) }, icon('folder', 14), 'Mover'),
     h('button.btn.small', { title: 'Fazer uma ou mais cópias deste projeto (ex.: a mesma base feita por IAs diferentes)', onclick: () => duplicateProjectDialog(p) }, icon('plus', 14), 'Duplicar'),
+    h('button.btn.small.danger', { title: 'Excluir o projeto (a pasta vai para a Lixeira)', onclick: () => deleteProjectDialog(p) }, icon('trash', 14), 'Excluir'),
     h('button.btn.small', { onclick: () => playOrBuild(p, 'build') }, icon('build', 14), 'Build'),
     h('button.btn.small.primary', { onclick: () => playOrBuild(p, 'jogar') }, icon('play', 14), 'Jogar')),
     tabs, body);
