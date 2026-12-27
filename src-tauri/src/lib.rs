@@ -69,6 +69,11 @@ struct Settings {
     /// true = não retomar sozinho depois do reset.
     #[serde(default)]
     resume_off: bool,
+    /// Texto do aviso de limite de 5 h mandado à IA e o da retomada. Vazio = o padrão do app.
+    #[serde(default)]
+    aviso_texto: String,
+    #[serde(default)]
+    retomada_texto: String,
     /// Crítico visual: olha os prints da galeria e abre cartões no kanban.
     #[serde(default)]
     critico_on: bool,
@@ -160,6 +165,8 @@ impl Default for Settings {
             gemini_max: String::new(),
             five_guard: String::new(),
             resume_off: false,
+            aviso_texto: String::new(),
+            retomada_texto: String::new(),
             critico_on: false,
             critico_modelo: String::new(),
             critico_avisar: true,
@@ -734,10 +741,58 @@ fn claude_running(sessions: State<Sessions>, project: String) -> bool {
     }
 }
 
-/// Lê o uso semanal sem sessão aberta: uma chamada mínima ao haiku e o `rate_limit_event`.
+/// Uso da conta sem chamar modelo nenhum: o próprio CLI responde ao pedido `get_usage`
+/// (sem hooks do usuário e sem gravar sessão). None = CLI antigo ou sem resposta.
+fn usage_get() -> Option<Value> {
+    let mut cmd = Command::new("claude");
+    cmd.args(["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--model", "haiku",
+        "--strict-mcp-config", "--no-session-persistence", "--settings", r#"{"disableAllHooks":true}"#])
+        .current_dir(app_dir())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    hide(&mut cmd);
+    let mut child = cmd.spawn().ok()?;
+    {
+        let mut i = child.stdin.take()?;
+        let _ = i.write_all(b"{\"type\":\"control_request\",\"request_id\":\"uso\",\"request\":{\"subtype\":\"get_usage\"}}\n");
+    }
+    let out = BufReader::new(child.stdout.take()?);
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for line in out.lines().map_while(Result::ok) {
+            if line.contains("control_response") {
+                if let Ok(v) = serde_json::from_str::<Value>(&line) {
+                    let _ = tx.send(v["response"]["response"]["rate_limits"].clone());
+                    return;
+                }
+            }
+        }
+    });
+    let limites = rx.recv_timeout(std::time::Duration::from_secs(45)).ok();
+    if limites.is_none() {
+        kill_tree(&mut child);
+    }
+    let _ = child.wait();
+    janelas_de_uso(&limites?)
+}
+/// Resposta do `get_usage` (percentual 0–100, reset em ISO) no formato do `rate_limit_event`.
+fn janelas_de_uso(limites: &Value) -> Option<Value> {
+    let mut out = serde_json::Map::new();
+    for k in ["five_hour", "seven_day"] {
+        if let Some(u) = limites[k]["utilization"].as_f64() {
+            out.insert(k.into(), json!({ "utilization": u / 100.0, "resetsAt": limites[k]["resets_at"].clone() }));
+        }
+    }
+    if out.contains_key("five_hour") { Some(json!({ "unifiedWindows": out })) } else { None }
+}
+/// Lê o uso sem sessão aberta. Só se o `get_usage` falhar: uma chamada mínima ao haiku e o `rate_limit_event`.
 #[tauri::command]
 async fn usage_probe() -> Result<Value, String> {
     tauri::async_runtime::spawn_blocking(|| {
+        if let Some(v) = usage_get() {
+            return Ok(v);
+        }
         let mut cmd = Command::new("claude");
         cmd.args(["-p", "--output-format", "stream-json", "--verbose", "--model", "haiku", "--max-turns", "1", "--strict-mcp-config"])
             .current_dir(app_dir())
@@ -2186,6 +2241,20 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn uso_do_get_usage_vira_janelas() {
+        let v: serde_json::Value = serde_json::from_str(r#"{"five_hour":{"utilization":37.0,"resets_at":"2026-12-24T17:50:00+00:00"},"seven_day":{"utilization":38.0,"resets_at":null}}"#).unwrap();
+        let w = super::janelas_de_uso(&v).unwrap();
+        assert_eq!(w["unifiedWindows"]["five_hour"]["utilization"].as_f64(), Some(0.37));
+        assert_eq!(w["unifiedWindows"]["five_hour"]["resetsAt"], "2026-12-24T17:50:00+00:00");
+        assert!(super::janelas_de_uso(&serde_json::Value::Null).is_none());
+    }
+    #[test]
+    #[ignore]
+    fn get_usage_de_verdade() {
+        let w = super::usage_get().expect("o claude respondeu");
+        println!("{w}");
+    }
     #[test]
     fn excluir_so_apaga_pasta_de_projeto() {
         let b = std::env::temp_dir().join(format!("papayo-excluir-{}", std::process::id()));

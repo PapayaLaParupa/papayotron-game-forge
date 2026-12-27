@@ -178,12 +178,15 @@ export function initClaudeEvents() {
       s.items.push({ kind: 'sys', text: `Contexto condensado${m.trigger === 'auto' ? ' automaticamente' : ''}${e.engine ? ' pelo ' + (NOME_MOTOR[e.engine] || e.engine) : ''}: ` + (m.post_tokens != null ? `${fmtK(m.pre_tokens)} → ${fmtK(m.post_tokens)} tokens` : `${m.pre_tokens ? fmtK(m.pre_tokens) + ' tokens resumidos' : 'conversa resumida'}`) });
     } else if (e.type === 'stream_event' && !e.parent_tool_use_id) {
       const ev = e.event;
+      // Turno que a IA começou sozinha (agente em segundo plano terminou): ela está trabalhando.
+      if (ev?.type === 'message_start') s.running = true;
       if (ev?.type === 'content_block_delta' && ev.delta?.type === 'text_delta') {
         if (!s.live) { s.live = { kind: 'ai', text: '' }; s.items.push(s.live); }
         s.live.text += ev.delta.text;
       }
     } else if (e.type === 'assistant') {
       const parent = e.parent_tool_use_id;
+      if (parent) s.lastSub = Date.now(); else s.running = true;
       const u = e.message?.usage;
       if (!parent && u) { const c = (u.input_tokens || 0) + (u.cache_read_input_tokens || 0) + (u.cache_creation_input_tokens || 0); if (c) { s.ctx = c; saveCtx(project); } }
       for (const c of e.message?.content || []) {
@@ -213,7 +216,7 @@ export function initClaudeEvents() {
       }
     } else if (e.type === 'rate_limit_event') {
       const info = e.rate_limit_info || {}, w = info.unifiedWindows;
-      if (w) { s.usage = usageFrom(w); checkBudget(project); checkFiveHour(project); }
+      if (w) { s.usage = usageFrom(w, s.usage); checkBudget(project); checkFiveHour(project); }
       // Travou de verdade (antes do aviso): agenda a retomada para o reset da janela que travou.
       if (info.status === 'rejected') limitHit(project, info.resetsAt, info.rateLimitType);
     } else if (e.type === 'result') {
@@ -236,13 +239,29 @@ export function initClaudeEvents() {
   on('claude-exit', ({ project, gen }) => { const s = st(project); if (s.gen && gen !== s.gen) return; s.alive = false; s.running = false; s.items.push({ kind: 'sys', text: 'Sessão encerrada.' }); touch(project); saveChat(project); });
   on('claude-stderr', ({ project, line }) => { if (/error|erro/i.test(line)) { st(project).items.push({ kind: 'app', text: line.slice(0, 300) }); touch(project); } });
 
-  // Medição enquanto trabalha: Claude a cada 10 min se o CLI parar de mandar rate_limit_event;
-  // Codex/Antigravity a cada 3 min (não mandam eventos de uso), para a reserva parar uma rodada longa no meio.
+  // Medição enquanto trabalha, mesmo sem chegar mensagem nenhuma. O número que vem junto das respostas já conta;
+  // o app só consulta (sem custo, usage_probe) se ele estiver velho: 2 min perto do aviso, 5 min longe dele,
+  // 10 min depois que o aviso já saiu. Com a IA parada, não consulta nada. Codex/Antigravity: a cada 3 min.
+  let medindo = false;
   setInterval(async () => {
-    for (const [path, s] of states) if (s.running && Date.now() - s.usage.at > (motorDe(path) === 'claude' ? 10 : 3) * 60e3) {
-      s.usage.at = Date.now();
-      try { await medirUso(path); checkBudget(path); checkFiveHour(path); checkReserva(path); touch(path); } catch { }
-    }
+    if (medindo) return;
+    medindo = true;
+    try {
+      const g = fiveGuard(), ativos = [...states].filter(([, s]) => trabalhando(s));
+      const claude = ativos.filter(([path]) => motorDe(path) === 'claude');
+      const passo = (path, s) => g == null || jaAvisado(path) ? 10 * 60e3 : s.usage.five == null || s.usage.five >= g - 15 ? 115e3 : 295e3;
+      // A leitura mais nova de qualquer projeto vale para todos: é a mesma conta.
+      let u = [...states].filter(([path]) => motorDe(path) === 'claude').map(([, s]) => s.usage).sort((x, y) => y.at - x.at)[0];
+      if (claude.some(([path, s]) => Date.now() - u.at >= passo(path, s))) u = await medirUso(claude[0][0]);
+      for (const [path, s] of claude) {
+        if (u.at > s.usage.at) { s.usage = { ...u }; checkBudget(path); checkReserva(path); touch(path); }
+        checkFiveHour(path); // sem consulta: só compara o número que já tem
+      }
+      for (const [path, s] of ativos) if (motorDe(path) !== 'claude' && Date.now() - s.usage.at >= 170e3) {
+        s.usage.at = Date.now();
+        try { await medirUso(path); checkBudget(path); checkFiveHour(path); checkReserva(path); touch(path); } catch { }
+      }
+    } catch { } finally { medindo = false; }
   }, 60e3);
   // Retomada depois do reset: confere a cada 30 s os projetos pausados (inclusive os pausados antes de abrir o app).
   let awake = false;
@@ -257,9 +276,12 @@ export function initClaudeEvents() {
 }
 
 // ---------------------------------------------------------------- limite de 5 h: pausa segura e retomada
-const usageFrom = (w) => {
-  const u = { week: Math.round((w.seven_day?.utilization ?? 0) * 100), five: Math.round((w.five_hour?.utilization ?? 0) * 100),
-    fiveReset: w.five_hour?.resetsAt || null, weekReset: w.seven_day?.resetsAt || null, at: Date.now() };
+// O reset vem em segundos (rate_limit_event) ou em data ISO (get_usage). Janela que não veio mantém a leitura anterior.
+const segundos = (x) => (typeof x === 'string' ? Math.round(Date.parse(x) / 1000) || null : x || null);
+export const usageFrom = (w, antes = {}) => {
+  const pct = (j, v) => (j?.utilization == null ? v ?? 0 : Math.round(j.utilization * 100));
+  const u = { week: pct(w.seven_day, antes.week), five: pct(w.five_hour, antes.five),
+    fiveReset: segundos(w.five_hour?.resetsAt) ?? antes.fiveReset ?? null, weekReset: segundos(w.seven_day?.resetsAt) ?? antes.weekReset ?? null, at: Date.now() };
   gravarUsoClaude(u);
   return u;
 };
@@ -293,15 +315,29 @@ async function checkReserva(path) {
 export const fiveGuard = () => { const v = String(app.settings.five_guard || '90'); return v === 'off' ? null : +v; };
 const hhmm = (secs) => secs ? new Date(secs * 1000).toLocaleString('pt-BR', { weekday: 'short', hour: '2-digit', minute: '2-digit' }) : '?';
 async function savePause(path) { const s = st(path); await writeJson(P(path, 'pausa.json'), s.pause || { pendente: false }); }
+// Textos mandados à IA; o usuário troca em Ajustes (aviso_texto e retomada_texto).
+export const AVISO_PADRAO = 'O limite de uso de 5 h está em {uso}% e vai travar em breve (reseta {reset}). Faça uma PAUSA SEGURA agora: termine só o passo atual, sem começar nada novo; salve todo arquivo em edição; deixe o projeto num estado que abre e roda; atualize o kanban (o que está em andamento); escreva .papayotron/pausa.md com o que foi feito, onde exatamente parou, o próximo passo e o que já está pronto para testar. Delegações ao Gemini podem seguir. Depois disso pare e responda só "pausado". O Papayotron manda você continuar depois do reset.';
+export const RETOMADA_PADRAO = 'O limite de uso resetou (5 h em {uso}%, semana em {semana}%). Continue de onde parou: leia .papayotron/pausa.md e o kanban, confira o estado das delegações ao Gemini se houver, retome o próximo passo e siga a rodada normalmente. Ao retomar, apague o pausa.md.';
+const preencher = (texto, v) => '[Papayotron] ' + texto.replace(/\{(uso|semana|reset)\}/g, (_, k) => v[k] ?? '?');
+// A IA está trabalhando: no turno principal, ou com agentes em segundo plano dando sinal depois da última resposta.
+const trabalhando = (s) => s.running || (s.alive && (s.lastSub || 0) > (s.lastResult || 0) && Date.now() - s.lastSub < 10 * 60e3);
+// O aviso sai uma vez por janela de 5 h em cada projeto (guardado, então vale mesmo depois de reabrir o app).
+const chaveAviso = (path) => 'aviso5h:' + path;
+function jaAvisado(path) {
+  const [motor, ate] = (localStorage.getItem(chaveAviso(path)) || '').split('|');
+  return motor === motorDe(path) && Date.now() / 1000 < +ate;
+}
 async function checkFiveHour(path) {
-  const s = st(path), g = fiveGuard();
-  if (g == null || !s.running || s.usage.five == null || s.usage.five < g) return;
-  if (s.pause && s.pause.resetAt === s.usage.fiveReset) return; // já pedido nesta janela
+  const s = st(path), g = fiveGuard(), agora = Date.now() / 1000;
+  if (g == null || !trabalhando(s) || s.usage.five == null || s.usage.five < g) return;
+  if (s.usage.fiveReset && agora >= s.usage.fiveReset) return; // leitura velha, a janela já virou
+  if (jaAvisado(path) || (s.pause?.pendente && (!s.pause.resetAt || agora < s.pause.resetAt))) return;
+  localStorage.setItem(chaveAviso(path), `${motorDe(path)}|${s.usage.fiveReset || Math.round(agora) + 5 * 3600}`);
   s.pause = { pendente: true, resetAt: s.usage.fiveReset, motivo: `limite de 5 h em ${s.usage.five}%`, desde: Date.now() };
   await savePause(path);
-  s.items.push({ kind: 'app', text: `Limite de 5 h em ${s.usage.five}% (aviso em ${g}%). Pausa segura pedida; ${app.settings.resume_off ? 'retome manualmente' : 'retomo sozinho'} depois do reset (${hhmm(s.usage.fiveReset)}).` });
+  s.items.push({ kind: 'app', text: `Limite de 5 h em ${s.usage.five}% (aviso em ${g}%). Aviso mandado à IA; ${app.settings.resume_off ? 'retome manualmente' : 'retomo sozinho'} depois do reset (${hhmm(s.usage.fiveReset)}).` });
   touch(path);
-  sendMessage({ path }, `[Papayotron] O limite de uso de 5 h está em ${s.usage.five}% e vai travar em breve (reseta ${hhmm(s.usage.fiveReset)}). Faça uma PAUSA SEGURA agora: termine só o passo atual, sem começar nada novo; salve todo arquivo em edição; deixe o projeto num estado que abre e roda; atualize o kanban (o que está em andamento); escreva .papayotron/pausa.md com o que foi feito, onde exatamente parou, o próximo passo e o que já está pronto para testar. Delegações ao Gemini podem seguir. Depois disso pare e responda só "pausado". O Papayotron manda você continuar depois do reset.`, { app: true });
+  sendMessage({ path }, preencher(app.settings.aviso_texto || AVISO_PADRAO, { uso: s.usage.five, semana: s.usage.week, reset: hhmm(s.usage.fiveReset) }), { app: true });
 }
 async function limitHit(path, resetAt, kind) {
   const s = st(path);
@@ -328,7 +364,7 @@ async function tryResume(path, force = false) {
     s.items.push({ kind: 'app', text: pz.maratona ? 'Fim do horário de pausa da maratona. Retomando o trabalho.' : `Limite resetado (5 h em ${five ?? '?'}%). Retomando o trabalho.` });
     touch(path);
     if (pz.maratona) return await sendMessage({ path }, `[Papayotron] Acabou o horário de pausa da maratona. Continue de onde parou: leia .papayotron/pausa.md e o kanban, retome o próximo passo e siga a rodada normalmente. Ao retomar, apague o pausa.md.`, { app: true });
-    await sendMessage({ path }, `[Papayotron] O limite de uso resetou (5 h em ${five ?? '?'}%, semana em ${week ?? '?'}%). Continue de onde parou: leia .papayotron/pausa.md e o kanban, confira o estado das delegações ao Gemini se houver, retome o próximo passo e siga a rodada normalmente. Ao retomar, apague o pausa.md.`, { app: true });
+    await sendMessage({ path }, preencher(app.settings.retomada_texto || RETOMADA_PADRAO, { uso: five, semana: week, reset: hhmm(s.usage.fiveReset) }), { app: true });
   } finally { s.resuming = false; }
 }
 // Ao abrir o app: projetos que ficaram pausados (o app estava fechado no reset) entram no vigia.
@@ -394,8 +430,9 @@ export async function sendMessage(p, text, opts = {}) {
   // O texto enviado diz onde a imagem ficou salva, para a IA poder reusar (relatório, Intel, kanban).
   const sent = imgs.length ? `${text}\n\n(Imagem anexada pelo usuário no chat, salva em ${imgs.map(x => x.replace(p.path + '\\', '').replace(/\\/g, '/')).join(', ')})` : text;
   const s = await loadState(p);
-  // Mensagem sua durante uma pausa = você assumiu: cancela a retomada automática.
-  if (!opts.app && s.pause?.pendente) { s.pause = null; savePause(p.path); s.items.push({ kind: 'app', text: 'Retomada automática cancelada (você mandou uma mensagem).' }); }
+  // Mensagem sua depois do reset (ou numa pausa da maratona) = você assumiu: cancela a retomada automática.
+  // Antes do reset do limite, a retomada continua marcada: dá para conversar enquanto espera.
+  if (!opts.app && s.pause?.pendente && (s.pause.maratona || !s.pause.resetAt || Date.now() >= s.pause.resetAt * 1000)) { s.pause = null; savePause(p.path); s.items.push({ kind: 'app', text: 'Retomada automática cancelada (você mandou uma mensagem).' }); }
   if (!s.alive) await startSession(p);
   s.items.push({ kind: 'user', text, imgs: imgs.length ? imgs : undefined, sent: imgs.length ? sent : undefined, queued: s.running });
   s.running = true;

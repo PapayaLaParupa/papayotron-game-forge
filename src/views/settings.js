@@ -2,7 +2,7 @@ import { CRITICO_MODELOS } from '../critico.js';
 import { call } from '../api.js';
 import { h, clear, field, select, toast } from '../ui.js';
 import { app, saveSettings } from '../main.js';
-import { MODELS } from './chat.js';
+import { MODELS, AVISO_PADRAO, RETOMADA_PADRAO } from './chat.js';
 import { ferramentasEditor } from '../ferramentas.js';
 import { modelosView } from '../modelos.js';
 
@@ -21,6 +21,13 @@ export async function settingsView() {
   const saveGuard = async () => { s.five_guard = guard.value; s.resume_off = !autoRes.checked; await saveSettings(); toast('Vigia do limite de 5 h salvo.', 'ok'); };
   guard.addEventListener('change', saveGuard); autoRes.addEventListener('change', saveGuard);
   const usage = h('span.muted', null, '—');
+  // Textos do aviso e da retomada: guardados vazios enquanto forem iguais ao padrão do app.
+  const caixaTexto = (chave, padrao) => {
+    const t = h('textarea', { rows: 5, value: s[chave] || padrao, style: { width: '100%' } });
+    const salvar = async () => { const v = t.value.trim(); s[chave] = !v || v === padrao ? '' : v; if (!v) t.value = padrao; await saveSettings(); toast('Texto salvo.', 'ok'); };
+    t.addEventListener('change', salvar);
+    return h('div', null, t, h('button.btn.small.ghost', { onclick: () => { t.value = padrao; salvar(); } }, 'Voltar ao texto padrão'));
+  };
   // Mocap por vídeo (GEM-X): instalar, status, testar a GPU e parar o servidor.
   const gdir = h('input', { value: s.gemx_dir || await call('gemx_target'), style: { width: '100%' } });
   const gthreads = select([['4', '4 (PC mais livre)'], ['6', '6 (recomendado)'], ['8', '8 (mais rápido, PC trava mais)']], s.gemx_threads || '6');
@@ -104,6 +111,8 @@ export async function settingsView() {
     h('div.optrow', null,
       field('Pausa segura quando o limite de 5 h chegar a', guard),
       field('Depois do reset', h('label.row', { style: { gap: '8px', alignItems: 'center' } }, autoRes, 'retomar sozinho (o app precisa estar aberto)'))),
+    h('div.field', null, h('span', null, 'Aviso mandado à IA perto do limite (uma vez por janela de 5 h). Valem {uso}, {semana} e {reset}.'), caixaTexto('aviso_texto', AVISO_PADRAO)),
+    h('div.field', null, h('span', null, 'Mensagem de retomada, depois do reset'), caixaTexto('retomada_texto', RETOMADA_PADRAO)),
     field('Pasta da mídia geral (imagens, modelos e mocap feitos na aba Mídia fora de um projeto)', mdir),
     h('h3', { style: { margin: '22px 0 4px' } }, 'Sogni'),
     h('p.dim', null, 'Imagem, edição, imagem → 3D, vídeo, música e voz na aba Mídia e no Personagem. A IA dos projetos recebe a mesma chave (SOGNI_API_KEY). Pegue a chave no painel da sua conta Sogni. O SDK é instalado pelo app (precisa do Node.js).'),
