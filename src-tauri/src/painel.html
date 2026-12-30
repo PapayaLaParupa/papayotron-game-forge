@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#14111a">
+<title>Papayotron</title>
+<style>
+  :root { --bg: #14111a; --card: #1e1a27; --line: #322b40; --txt: #ece8f2; --dim: #9d95ad; --ac: #ff8a3d; --ok: #4ccf7a; --warn: #f2c14e; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--txt); font: 15px/1.45 system-ui, sans-serif; padding: 14px 14px calc(30px + env(safe-area-inset-bottom)); }
+  h1 { font-size: 19px; margin: 0; }
+  header { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 12px; }
+  .dim { color: var(--dim); font-size: 13px; }
+  details { background: var(--card); border: 1px solid var(--line); border-radius: 12px; margin-bottom: 10px; }
+  summary { padding: 12px 14px; cursor: pointer; list-style: none; }
+  summary b { font-size: 16px; }
+  .corpo { padding: 0 14px 14px; }
+  .selo { display: inline-block; font-size: 12px; border-radius: 99px; padding: 1px 9px; border: 1px solid var(--line); color: var(--dim); margin-right: 6px; }
+  .selo.on { color: var(--ok); border-color: var(--ok); }
+  .selo.pausa { color: var(--warn); border-color: var(--warn); }
+  .barra { height: 7px; background: var(--line); border-radius: 9px; overflow: hidden; margin: 3px 0 9px; }
+  .barra i { display: block; height: 100%; background: var(--ac); }
+  h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--dim); margin: 14px 0 6px; }
+  .msg { white-space: pre-wrap; overflow-wrap: anywhere; border-left: 3px solid var(--line); padding: 2px 0 2px 10px; margin-bottom: 10px; font-size: 14px; }
+  .msg.user { border-color: var(--ac); }
+  .msg.sys, .msg.app { color: var(--dim); font-size: 13px; }
+  .prints { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  .prints img { width: 100%; aspect-ratio: 16/10; object-fit: cover; border-radius: 8px; background: #000; }
+</style>
+</head>
+<body>
+<header><h1>Papayotron</h1><span class="dim" id="quando">carregando…</span></header>
+<div id="lista"></div>
+<script>
+const abertos = new Set(), fechados = new Set();
+let ultimo = '';
+const el = (tag, cls, txt) => { const e = document.createElement(tag); if (cls) e.className = cls; if (txt != null) e.textContent = txt; return e; };
+const hora = (s) => s ? new Date(s * 1000).toLocaleString('pt-BR', { weekday: 'short', hour: '2-digit', minute: '2-digit' }) : '';
+function medidor(rotulo, pct, reset) {
+  const d = el('div'); d.append(el('div', 'dim', `${rotulo}: ${pct}%${reset ? ' · reseta ' + hora(reset) : ''}`));
+  const b = el('div', 'barra'), i = el('i'); i.style.width = Math.min(100, pct) + '%'; b.append(i); d.append(b); return d;
+}
+function projeto(p) {
+  const d = el('details'), s = el('summary'), c = el('div', 'corpo');
+  d.open = abertos.has(p.path) || (p.trabalhando && !fechados.has(p.path));
+  d.addEventListener('toggle', () => { (d.open ? abertos : fechados).add(p.path); (d.open ? fechados : abertos).delete(p.path); });
+  s.append(el('b', null, p.nome), el('br'),
+    el('span', 'selo' + (p.trabalhando ? ' on' : p.pausa ? ' pausa' : ''), p.trabalhando ? 'trabalhando' : p.pausa ? 'pausado' : p.aberto ? 'parado' : 'não aberto no PC'));
+  if (p.rodada) s.append(el('span', 'selo', p.rodada));
+  if (p.ia) s.append(el('span', 'dim', p.ia));
+  if (p.pausa) c.append(el('div', 'dim', p.pausa));
+  if (p.uso?.cinco != null) c.append(medidor('5 horas', p.uso.cinco, p.uso.resetCinco));
+  if (p.uso?.semana != null) c.append(medidor('Semana', p.uso.semana, p.uso.resetSemana));
+  if (p.cartoes) c.append(el('div', 'dim', p.cartoes));
+  if (p.agentes?.length) { c.append(el('h2', null, 'Agentes')); for (const a of p.agentes) c.append(el('div', 'msg', a)); }
+  if (p.prints?.length) {
+    c.append(el('h2', null, 'Prints'));
+    const g = el('div', 'prints');
+    for (const id of p.prints) { const a = el('a'), i = el('img'); a.href = i.src = 'img/' + id; a.target = '_blank'; i.loading = 'lazy'; a.append(i); g.append(a); }
+    c.append(g);
+  }
+  if (p.mensagens?.length) { c.append(el('h2', null, 'Conversa (mais nova em cima)')); for (const m of [...p.mensagens].reverse()) c.append(el('div', 'msg ' + m.tipo, m.texto)); }
+  d.append(s, c); return d;
+}
+async function buscar() {
+  try {
+    const r = await fetch('dados', { cache: 'no-store' });
+    if (!r.ok) throw new Error();
+    const d = await r.json();
+    const idade = d.em ? Math.round((Date.now() - d.em) / 1000) : null;
+    document.getElementById('quando').textContent = idade == null ? 'esperando o PC…' : idade < 90 ? 'ao vivo' : `foto de ${Math.round(idade / 60)} min atrás`;
+    const chave = JSON.stringify(d.projetos || []);
+    if (chave !== ultimo) { ultimo = chave; document.getElementById('lista').replaceChildren(...(d.projetos || []).map(projeto)); }
+  } catch { document.getElementById('quando').textContent = 'sem conexão com o PC'; }
+}
+buscar();
+setInterval(() => { if (!document.hidden) buscar(); }, 5000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) buscar(); });
+</script>
+</body>
+</html>

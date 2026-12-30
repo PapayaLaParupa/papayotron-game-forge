@@ -18,6 +18,8 @@ use std::os::windows::process::CommandExt;
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
+mod painel;
+
 fn hide(cmd: &mut Command) -> &mut Command {
     #[cfg(windows)]
     cmd.creation_flags(CREATE_NO_WINDOW);
@@ -74,6 +76,14 @@ struct Settings {
     aviso_texto: String,
     #[serde(default)]
     retomada_texto: String,
+    /// Pacotes de skills do usuário: [{nome, skills:[…]}].
+    #[serde(default)]
+    pacotes: Value,
+    /// Painel no celular (servidor só de leitura) e a chave que vai no link.
+    #[serde(default)]
+    painel_on: bool,
+    #[serde(default)]
+    painel_chave: String,
     /// Crítico visual: olha os prints da galeria e abre cartões no kanban.
     #[serde(default)]
     critico_on: bool,
@@ -167,6 +177,9 @@ impl Default for Settings {
             resume_off: false,
             aviso_texto: String::new(),
             retomada_texto: String::new(),
+            pacotes: Value::Null,
+            painel_on: false,
+            painel_chave: String::new(),
             critico_on: false,
             critico_modelo: String::new(),
             critico_avisar: true,
@@ -2209,6 +2222,10 @@ fn list_skills() -> Vec<SkillInfo> {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let _ = gp_install();
+    painel::vigiar(|| {
+        let s = get_settings();
+        (s.painel_on, s.painel_chave)
+    });
     if !app_dir().join("settings.json").exists() {
         let d = Settings::default();
         for r in &d.roots { let _ = fs::create_dir_all(r); }
@@ -2224,7 +2241,7 @@ pub fn run() {
             gemx, gemx_target, gemx_install, gemini, gemini_today, keep_awake, list_skills, list_drives, dir_stats, move_project,
             hist_estimate, hist_snapshot, hist_log, hist_changes, hist_diff, hist_blob, hist_restore,
             gen3d, claude_oneshot, copy_file, assets_scan, gallery_add, novelai,
-            skill_status, skill_reinstall, app_data_dir, detect_tools, agentes, sogni_install, duplicate_project, delete_project
+            painel::painel_publicar, painel::painel_info, skill_status, skill_reinstall, app_data_dir, detect_tools, agentes, sogni_install, duplicate_project, delete_project
         ])
         .build(tauri::generate_context!())
         .expect("erro ao iniciar o Papayotron")

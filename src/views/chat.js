@@ -2,7 +2,7 @@ import { marked } from 'marked';
 import { modelosRodada, perfisDe, perfilPorId } from '../modelos.js';
 import { call, on, join, fileUrl, resolve, basename, fileToB64 } from '../api.js';
 import { h, clear, icon, modal, toast, field, select } from '../ui.js';
-import { app } from '../main.js';
+import { app, saveSettings } from '../main.js';
 import { loadCards } from './kanban.js';
 import { autoSnap } from './history.js';
 import { criticoFila } from '../critico.js';
@@ -66,8 +66,10 @@ export function compactWindow() {
   const v = +m[1]; return m[2] === 'm' ? v * 1e6 : m[2] === 'k' || v < 1000 ? v * 1e3 : v;
 }
 
-let dirty = new Set(), raf = 0;
+let dirty = new Set(), raf = 0, ouvinte = null;
+export const aoMudar = (f) => { ouvinte = f; };
 function touch(path) {
+  ouvinte?.(path);
   dirty.add(path);
   if (!raf) raf = requestAnimationFrame(() => { raf = 0; for (const p of dirty) st(p).render?.(); dirty.clear(); });
 }
@@ -75,6 +77,39 @@ function toolLabel(c) {
   const i = c.input || {};
   const arg = i.command || i.file_path || i.path || i.pattern || i.url || i.query || i.skill || i.description || '';
   return `${c.name}${arg ? ' · ' + String(arg).replace(/\s+/g, ' ').slice(0, 140) : ''}`;
+}
+
+// ---------------------------------------------------------------- painel no celular
+/** Resumo de um projeto para o painel: só o que já está na memória (não abre nem mexe em nada). */
+export function resumoDoPainel(path) {
+  const s = states.get(path);
+  if (!s?.loaded) return { aberto: false };
+  const r = s.round, m = motorDe(path);
+  const corta = (t, n) => (t.length > n ? t.slice(0, n) + '…' : t);
+  const falas = s.items.filter((i) => ['ai', 'user', 'app', 'sys', 'feito'].includes(i.kind) && i.text);
+  const prints = [];
+  for (const it of s.items.slice(-60)) {
+    if (it.kind === 'img') prints.push(...it.paths);
+    if (it.kind === 'ai') for (const x of String(it.text).matchAll(MD_IMG)) {
+      if (/^(https?:|data:)/.test(x[1])) continue;
+      let src = x[1]; try { src = decodeURI(src); } catch { }
+      prints.push(resolve(path, src.replace(/^file:\/+/, '')));
+    }
+  }
+  const COL = { proxima: 'próxima rodada', andamento: 'em andamento', feito: 'feito' };
+  const col = {}; for (const k of s.cards || []) { const n = COL[k.status || 'proxima']; if (n) col[n] = (col[n] || 0) + 1; }
+  return {
+    aberto: true,
+    trabalhando: !!trabalhando(s),
+    ia: NOME_MOTOR[m] || m,
+    rodada: r ? `R${r.n} · ${r.modo} ${r.perfil ? '★ ' + r.perfil.nome : r.nivel}${r.completa ? ' · completa' : ''}` : '',
+    pausa: s.pause?.pendente ? `${s.pause.motivo || 'pausado'}${s.pause.resetAt ? ' · volta ' + hhmm(s.pause.resetAt) : ''}` : '',
+    uso: { cinco: s.usage.five, semana: s.usage.week, resetCinco: s.usage.fiveReset, resetSemana: s.usage.weekReset },
+    cartoes: Object.entries(col).map(([k, v]) => `${k}: ${v}`).join(' · '),
+    agentes: [...s.agents.values()].filter((a) => a.status === 'run').map((a) => corta(`${a.desc}${a.last ? ' — ' + a.last : ''}`, 220)),
+    prints: [...new Set(prints.reverse())].slice(0, 8),
+    mensagens: falas.slice(-12).map((i) => ({ tipo: i.kind === 'feito' ? 'app' : i.kind, texto: corta(String(i.text), 1500) })),
+  };
 }
 
 // ---------------------------------------------------------------- imagens no chat
@@ -538,12 +573,32 @@ const SK_NUCLEO = [...SK_PADRAO, 'brief-de-rodada', 'gerando-assets-de-jogo', 'c
   'cartoony-rendering', 'devilmaycry-like', 'revisoes-de-estudio', 'desenvolvedor-de-ideias-de-jogo', 'openrouter', 'novelai'];
 const SK_GRUPOS = [['nucleo', 'Núcleo do Papayotron'], ['sincronizada', 'Sincronizadas com o Claude'], ['local', 'Pasta de skills do Claude'], ['plugin', 'Plugins']];
 let skillCache = null;
-function skillPicker(chosen) {
-  const box = h('div.skpick'), list = h('div.sklist'), picked = h('div.skchips');
+// Pacotes de skills (Ajustes › Pacotes de skills): um clique marca ou desmarca o grupo inteiro.
+export const pacotes = () => (Array.isArray(app.settings.pacotes) ? app.settings.pacotes : (app.settings.pacotes = []));
+export function skillPicker(chosen, { editor = false, mudou } = {}) {
+  const box = h('div.skpick'), list = h('div.sklist'), picked = h('div.skchips'), barra = h('div.skchips');
+  const nomeNovo = h('input', { placeholder: 'Nome do pacote novo…', style: { flex: '1', minWidth: '0' } });
+  function pintarPacotes() {
+    if (editor) return;
+    clear(barra).append(...(pacotes().length ? [h('span.dim', null, 'Pacotes:'), ...pacotes().map((pk) => {
+      const ligado = pk.skills.length && pk.skills.every((n) => chosen.has(n));
+      return h('button.skchip', { title: pk.skills.join(', ') || 'Pacote vazio', style: ligado ? { outline: '2px solid currentColor' } : {}, onclick: () => { for (const n of pk.skills) ligado ? chosen.delete(n) : chosen.add(n); paint(); } }, `${ligado ? '✓ ' : '+ '}${pk.nome} (${pk.skills.length})`);
+    }), h('button.btn.small.ghost', { onclick: () => { chosen.clear(); paint(); } }, 'Desmarcar todas')] : []));
+  }
+  const salvarPacote = async () => {
+    const nome = nomeNovo.value.trim();
+    if (!nome) return toast('Dê um nome ao pacote.', 'bad');
+    if (!chosen.size) return toast('Marque as skills antes de salvar o pacote.', 'bad');
+    const velho = pacotes().find((x) => x.nome.toLowerCase() === nome.toLowerCase());
+    if (velho) velho.skills = [...chosen]; else pacotes().push({ nome, skills: [...chosen] });
+    await saveSettings(); nomeNovo.value = ''; pintarPacotes();
+    toast(velho ? `Pacote "${velho.nome}" atualizado.` : `Pacote "${nome}" criado.`, 'ok');
+  };
   const q = h('input', { placeholder: 'Procurar skill (nome ou descrição)…', style: { width: '100%' }, oninput: () => paint() });
   let all = [];
   const groupOf = (sk) => SK_NUCLEO.includes(sk.name) ? 'nucleo' : sk.source;
   function chips() {
+    mudou?.(); pintarPacotes();
     clear(picked).append(...(chosen.size ? [...chosen].map(n => h('button.skchip', { title: 'Desmarcar', onclick: () => { chosen.delete(n); paint(); } }, n, ' ×'))
       : [h('span.dim', null, 'Nenhuma marcada: a IA escolhe sozinha.')]));
   }
@@ -565,10 +620,12 @@ function skillPicker(chosen) {
     }
     if (!list.children.length) list.append(h('p.dim', { style: { padding: '8px 12px' } }, all.length ? 'Nada encontrado.' : 'Carregando skills…'));
   }
-  box.append(picked, q, list);
+  box.append(...(editor ? [picked, q, list] : [barra, picked, q, list,
+    h('div.row', { style: { gap: '8px', marginTop: '6px' } }, nomeNovo, h('button.btn.small.ghost', { onclick: salvarPacote }, 'Salvar marcadas como pacote'))]));
   paint();
   (skillCache ? Promise.resolve(skillCache) : call('list_skills').then(r => (skillCache = r || [])))
-    .then(r => { all = r; for (const n of [...chosen]) if (!r.some(sk => sk.name === n)) chosen.delete(n); paint(); })
+    // No editor de pacote a skill que sumiu do PC fica (dá para tirar no ×); na rodada ela sai.
+    .then(r => { all = r; if (!editor) for (const n of [...chosen]) if (!r.some(sk => sk.name === n)) chosen.delete(n); paint(); })
     .catch(e => { clear(list).append(h('p.dim', null, 'Não consegui listar as skills: ' + e)); });
   return box;
 }

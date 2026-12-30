@@ -2,9 +2,10 @@ import { CRITICO_MODELOS } from '../critico.js';
 import { call } from '../api.js';
 import { h, clear, field, select, toast } from '../ui.js';
 import { app, saveSettings } from '../main.js';
-import { MODELS, AVISO_PADRAO, RETOMADA_PADRAO } from './chat.js';
+import { MODELS, AVISO_PADRAO, RETOMADA_PADRAO, pacotes, skillPicker } from './chat.js';
 import { ferramentasEditor } from '../ferramentas.js';
 import { modelosView } from '../modelos.js';
+import { novaChave, publicarPainel } from '../painel.js';
 
 export async function settingsView() {
   const s = app.settings;
@@ -28,6 +29,29 @@ export async function settingsView() {
     t.addEventListener('change', salvar);
     return h('div', null, t, h('button.btn.small.ghost', { onclick: () => { t.value = padrao; salvar(); } }, 'Voltar ao texto padrão'));
   };
+  // Painel no celular: o app serve uma página só de leitura, alcançada pelo Tailscale.
+  const pOn = h('input', { type: 'checkbox', checked: !!s.painel_on });
+  const pBox = h('div', { style: { margin: '4px 0 10px' } });
+  const pintarPainel = async () => {
+    if (!pBox.isConnected && pBox.childElementCount) return;
+    if (!s.painel_on) { clear(pBox); return; }
+    let r; try { r = await call('painel_info', { chave: s.painel_chave }); } catch (e) { pBox.textContent = String(e); return; }
+    const linha = (rotulo, url) => h('div.row', { style: { gap: '8px', alignItems: 'center', flexWrap: 'wrap', margin: '4px 0' } }, h('b', null, rotulo), h('code', { style: { userSelect: 'all', overflowWrap: 'anywhere' } }, url),
+      h('button.btn.small.ghost', { onclick: () => navigator.clipboard.writeText(url).then(() => toast('Link copiado.', 'ok')) }, 'Copiar'));
+    clear(pBox).append(...[
+      r.erro ? h('div', null, r.erro) : null,
+      r.tailscale ? linha('No celular:', r.tailscale) : h('div.muted', null, 'Tailscale não encontrado neste PC. Instale (tailscale.com/download), entre com a mesma conta no PC e no celular, e o link aparece aqui sozinho.'),
+      r.local ? linha('Neste PC (para conferir):', r.local) : h('div.muted', null, 'abrindo…'),
+      h('button.btn.small.ghost', { onclick: async () => { s.painel_chave = novaChave(); await saveSettings(); toast('Link novo. O antigo parou de funcionar.', 'ok'); setTimeout(pintarPainel, 3500); } }, 'Trocar o link'),
+    ].filter(Boolean));
+    if (!r.tailscale) setTimeout(() => { if (pBox.isConnected) pintarPainel(); }, 6000);
+  };
+  pOn.addEventListener('change', async () => {
+    s.painel_on = pOn.checked; if (s.painel_on && !s.painel_chave) s.painel_chave = novaChave();
+    await saveSettings(); toast(s.painel_on ? 'Painel ligado.' : 'Painel desligado.', 'ok');
+    publicarPainel(); pintarPainel(); setTimeout(pintarPainel, 3500);
+  });
+  pintarPainel();
   // Mocap por vídeo (GEM-X): instalar, status, testar a GPU e parar o servidor.
   const gdir = h('input', { value: s.gemx_dir || await call('gemx_target'), style: { width: '100%' } });
   const gthreads = select([['4', '4 (PC mais livre)'], ['6', '6 (recomendado)'], ['8', '8 (mais rápido, PC trava mais)']], s.gemx_threads || '6');
@@ -114,6 +138,10 @@ export async function settingsView() {
     h('div.field', null, h('span', null, 'Aviso mandado à IA perto do limite (uma vez por janela de 5 h). Valem {uso}, {semana} e {reset}.'), caixaTexto('aviso_texto', AVISO_PADRAO)),
     h('div.field', null, h('span', null, 'Mensagem de retomada, depois do reset'), caixaTexto('retomada_texto', RETOMADA_PADRAO)),
     field('Pasta da mídia geral (imagens, modelos e mocap feitos na aba Mídia fora de um projeto)', mdir),
+    h('h3', { style: { margin: '22px 0 4px' } }, 'Painel no celular'),
+    h('p.dim', null, 'Mostra no celular o andamento dos projetos: quem está trabalhando, rodada, uso, conversa e prints. Só leitura. Funciona em casa e fora pelo Tailscale (rede privada; não abre porta no roteador). O PC precisa estar ligado, acordado e com o Papayotron aberto. Quem tiver o link vê o painel, então não compartilhe.'),
+    h('label.row', { style: { gap: '8px', alignItems: 'center', margin: '6px 0' } }, pOn, h('b', null, 'Painel ligado')),
+    pBox,
     h('h3', { style: { margin: '22px 0 4px' } }, 'Sogni'),
     h('p.dim', null, 'Imagem, edição, imagem → 3D, vídeo, música e voz na aba Mídia e no Personagem. A IA dos projetos recebe a mesma chave (SOGNI_API_KEY). Pegue a chave no painel da sua conta Sogni. O SDK é instalado pelo app (precisa do Node.js).'),
     (() => {
@@ -182,14 +210,53 @@ export async function settingsView() {
     h('h3', { style: { margin: '26px 0 8px' } }, 'Contrato enviado à IA em toda sessão'),
     h('p.dim', null, 'Vai no --append-system-prompt (não substitui as instruções do Claude Code). Arquivo: docs/contrato-ia.md, embutido na compilação.'),
     h('pre', { style: { whiteSpace: 'pre-wrap', background: 'var(--bg2)', padding: '14px', borderRadius: '10px', fontSize: '12.5px' } }, contract));
+  // Pacotes de skills: grupos que o usuário monta e marca de uma vez na "Nova rodada".
+  const pkLista = h('div');
+  const pintarPacotes = (abrir) => {
+    clear(pkLista).append(...pacotes().map((pk) => {
+      const chosen = new Set(pk.skills), titulo = h('b', null, pk.nome), conta = h('span.dim', null, ` · ${pk.skills.length} skill(s)`), corpo = h('div');
+      const nome = h('input', { value: pk.nome, style: { width: '100%' } });
+      nome.addEventListener('change', async () => {
+        const v = nome.value.trim();
+        if (!v || pacotes().some((x) => x !== pk && x.nome.toLowerCase() === v.toLowerCase())) { nome.value = pk.nome; return toast('Use um nome novo e não vazio.', 'bad'); }
+        pk.nome = v; titulo.textContent = v; await saveSettings(); toast('Pacote renomeado.', 'ok');
+      });
+      const montar = () => {
+        if (corpo.childElementCount) return;
+        corpo.append(field('Nome', nome), skillPicker(chosen, { editor: true, mudou: () => {
+          const agora = [...chosen];
+          if (JSON.stringify(agora) === JSON.stringify(pk.skills)) return;
+          pk.skills = agora; conta.textContent = ` · ${agora.length} skill(s)`; saveSettings().catch((e) => toast(String(e), 'bad'));
+        } }), h('button.btn.small.ghost', { style: { marginTop: '8px' }, onclick: async () => {
+          if (!confirm(`Apagar o pacote "${pk.nome}"? As skills continuam instaladas.`)) return;
+          pacotes().splice(pacotes().indexOf(pk), 1); await saveSettings(); pintarPacotes();
+        } }, 'Apagar pacote'));
+      };
+      const d = h('details', { style: { border: '1px solid var(--line, #333)', borderRadius: '10px', padding: '10px 12px', marginBottom: '8px' } }, h('summary', { style: { cursor: 'pointer' } }, titulo, conta), corpo);
+      d.addEventListener('toggle', () => { if (d.open) montar(); });
+      if (pk === abrir) { d.open = true; montar(); }
+      return d;
+    }));
+    if (!pacotes().length) pkLista.append(h('p.dim', null, 'Nenhum pacote ainda.'));
+  };
+  const abaPacotes = h('div', null,
+    h('h3', null, 'Pacotes de skills'),
+    h('p.dim', null, 'Junte as skills que você costuma usar juntas (por tipo de jogo ou situação). Na "Nova rodada", um clique no pacote marca todas. Também dá para criar um pacote por lá, a partir das marcadas.'),
+    pkLista,
+    h('button.btn.primary', { onclick: async () => {
+      let n = pacotes().length + 1; while (pacotes().some((x) => x.nome === `Pacote ${n}`)) n++;
+      const novo = { nome: `Pacote ${n}`, skills: [] }; pacotes().push(novo); await saveSettings(); pintarPacotes(novo);
+    } }, 'Novo pacote'));
+  pintarPacotes();
   // Abas: Geral (o de sempre), Ferramentas (lista para todos os projetos) e Modelos (papéis do game-protocol-papayotron).
-  const TABS = [['geral', 'Geral'], ['ferramentas', 'Ferramentas'], ['modelos', 'Modelos']];
+  const TABS = [['geral', 'Geral'], ['ferramentas', 'Ferramentas'], ['pacotes', 'Pacotes de skills'], ['modelos', 'Modelos']];
   let aba = localStorage.getItem('ajustes-aba') || 'geral';
   const corpo = h('div'), barra = h('div.settabs');
   const feitos = {};
   const skillInfo = h('p.dim', { style: { fontSize: '12.5px' } }, '');
   call('skill_status').then((r) => { const EST = { app: 'instalada pelo app', sua: 'você já tinha, não mexi', faltando: 'faltando' }; skillInfo.textContent = (r.instalada ? `game-protocol-papayotron instalada em ${r.caminho} (o app atualiza ao abrir). ` : 'game-protocol-papayotron ainda não instalada. ') + 'Skills do kit: ' + (r.kit || []).map((k) => `${k.nome} (${EST[k.estado]})`).join(', ') + '.'; }).catch(() => { });
   const montar = (k) => feitos[k] || (feitos[k] = k === 'geral' ? geral
+    : k === 'pacotes' ? abaPacotes
     : k === 'ferramentas' ? h('div', null, h('h3', null, 'Ferramentas que você tem'), h('p.dim', null, 'As marcadas entram nas instruções de todos os projetos, com o que cada uma faz, para a IA usar na etapa certa sem você lembrar. Vale para sessões iniciadas depois de mudar.'), ferramentasEditor())
     : h('div', null, modelosView(), skillInfo,
       h('button.btn.small.ghost', { onclick: async () => { try { const o = await call('skill_reinstall'); toast('Skill reinstalada (' + o + ').', 'ok'); } catch (e) { toast(String(e), 'bad'); } } }, 'Reinstalar a skill')));
