@@ -1,0 +1,226 @@
+{
+  "status": "planning",
+  "plan": {
+    "thesis": "A estação abandonada troca segurança por velocidade",
+    "objective": "Religar a bomba",
+    "initial": "bomba desligada",
+    "final": "luz verde e saída aberta",
+    "premise_payoff": "A água trouxe um aviso; mudar nível revela a saída",
+    "units": "m",
+    "axes": "X leste Y cima Z sul",
+    "genre": "exploração 3D",
+    "movement": "andar, saltar 1 m, agachar",
+    "choice_mode": "branching",
+    "bounds": [
+      0,
+      0,
+      30,
+      35
+    ],
+    "entry": "entrada",
+    "exit": "bomba",
+    "nodes": [
+      {
+        "id": "entrada",
+        "kind": "space",
+        "at": [
+          15,
+          0,
+          30
+        ],
+        "function": "observa duas entradas",
+        "clue": "bomba ao fundo"
+      },
+      {
+        "id": "passarela",
+        "kind": "space",
+        "at": [
+          4,
+          2,
+          18
+        ],
+        "function": "acesso rápido exposto",
+        "clue": "luz piscante"
+      },
+      {
+        "id": "tunel",
+        "kind": "space",
+        "at": [
+          25,
+          0,
+          18
+        ],
+        "function": "seguro e lento",
+        "clue": "marcas de água"
+      },
+      {
+        "id": "bomba",
+        "kind": "space",
+        "at": [
+          15,
+          0,
+          4
+        ],
+        "function": "objetivo",
+        "clue": "luz verde"
+      },
+      {
+        "id": "valvula",
+        "kind": "prop",
+        "at": [
+          11,
+          0,
+          4
+        ],
+        "function": "controla água",
+        "clue": "tubo amarelo"
+      },
+      {
+        "id": "sentinela",
+        "kind": "npc",
+        "at": [
+          6,
+          2,
+          15
+        ],
+        "function": "vigia passarela",
+        "clue": "sombra"
+      },
+      {
+        "id": "gatilho",
+        "kind": "trigger",
+        "at": [
+          15,
+          0,
+          5
+        ],
+        "function": "ativação",
+        "clue": "ruído"
+      }
+    ],
+    "edges": [
+      {
+        "from": "entrada",
+        "to": "passarela",
+        "condition": "escada livre",
+        "dimension": "2 m altura"
+      },
+      {
+        "from": "passarela",
+        "to": "bomba",
+        "condition": "saltar vão",
+        "dimension": "1 m vão"
+      },
+      {
+        "from": "entrada",
+        "to": "tunel",
+        "condition": "entrada baixa",
+        "dimension": "1,4 m"
+      },
+      {
+        "from": "tunel",
+        "to": "bomba",
+        "condition": "abrir comporta",
+        "dimension": "2 m"
+      }
+    ],
+    "routes": [
+      {
+        "id": "alto",
+        "audience": "rápido",
+        "clue": "luz e vigia",
+        "gain": "tempo",
+        "cost": "exposição",
+        "risk": "sentinela",
+        "tactic": "saltar e esquivar",
+        "consequence": "alarme na saída",
+        "failure_recovery": "voltar ao marco inicial sem perder objetivo",
+        "path": [
+          "entrada",
+          "passarela",
+          "bomba"
+        ]
+      },
+      {
+        "id": "baixo",
+        "audience": "seguro",
+        "clue": "nível de água visível",
+        "gain": "sem alarme",
+        "cost": "tempo e esforço",
+        "risk": "água",
+        "tactic": "agachar e abrir válvula",
+        "consequence": "saída silenciosa",
+        "failure_recovery": "voltar ao marco inicial sem perder objetivo",
+        "path": [
+          "entrada",
+          "tunel",
+          "bomba"
+        ]
+      }
+    ],
+    "alternatives": [
+      {
+        "mechanism": "corredor único",
+        "reason": "barato",
+        "tradeoff": "sem escolha",
+        "chosen": false
+      },
+      {
+        "mechanism": "altura vs túnel",
+        "reason": "ambos têm uso",
+        "tradeoff": "tempo vs risco",
+        "chosen": true
+      }
+    ],
+    "events": [
+      {
+        "id": "ativar",
+        "node": "gatilho",
+        "condition": "interagir",
+        "precondition": "bomba alcançada",
+        "state": "bomba ligada",
+        "action": "girar válvula",
+        "feedback": "luz verde",
+        "result": "saída abre",
+        "repeat": "idempotente",
+        "recovery": "manter acesso",
+        "out_of_order": "se alarme já disparou mantém estado"
+      }
+    ],
+    "cameras": [
+      {
+        "id": "Q1",
+        "at": [
+          15,
+          1.7,
+          30
+        ],
+        "look": [
+          15,
+          1,
+          4
+        ],
+        "purpose": "ler destino na entrada"
+      }
+    ],
+    "beats": [
+      {
+        "node": "entrada",
+        "setup": "ver duas rotas",
+        "action": "escolher rota",
+        "response": "mudança de risco",
+        "payoff": "chegar bomba"
+      }
+    ],
+    "skills": [
+      {
+        "id": "level_design",
+        "source": "level-design/SKILL.md, rotas",
+        "rule": "escolhas distintas",
+        "decision": "altura rápida vs túnel seguro",
+        "proof_test": "dois percursos e estados na saída"
+      }
+    ]
+  },
+  "checks": []
+}

@@ -23,10 +23,10 @@ export function entregas(etapa, d) {
   return {
     direcao: [
       `\`${d}/skills.md\`: tabela de rastreio das skills (formato abaixo).`,
-      `\`${d}/direcao.json\`: registro da skill astra-creative-direction (modelo em references/registro-exemplo.json). O app roda \`creative_gate.py pre\` nele: três alternativas distintas, a literal entre elas, tese, contribuição autoral e critérios.`,
+      `\`${d}/direcao.json\`: registro da skill de direção criativa desta etapa (modelo em references/registro-exemplo.json). O app roda \`creative_gate.py pre\` nele: três alternativas distintas, a literal entre elas, tese, contribuição autoral e critérios.`,
     ],
     planta: [
-      `\`${d}/planta.json\`: registro da skill astra-level-design (modelo em references/example.json). O app roda \`level_gate.py pre\` e gera \`${d}/planta.svg\` dele.`,
+      `\`${d}/planta.json\`: registro da skill de level design desta etapa (modelo em references/example.json). O app roda \`level_gate.py pre\` e gera \`${d}/planta.svg\` dele.`,
       `\`${d}/concepts/\`: pelo menos 2 imagens (composição da zona e elementos críticos), coerentes com a planta.`,
       `\`${d}/skills.md\`: acrescente as linhas das skills desta etapa.`,
     ],

@@ -66,13 +66,15 @@ fn foto(project: &str) -> Result<String, String> {
 /// SKILL.md das pastas pessoais (Codex, Claude). Vazio = não é uma skill pessoal.
 #[tauri::command]
 pub fn trava_skill(nome: String) -> String {
-    let casa = std::env::var("USERPROFILE").unwrap_or_default();
+    // PAPAYOTRON_HOME troca a pasta do usuário nos testes, como na instalação das skills.
+    let casa = std::env::var("PAPAYOTRON_HOME").ok().filter(|v| !v.trim().is_empty()).unwrap_or_else(|| std::env::var("USERPROFILE").unwrap_or_default());
     if nome.contains(['/', '\\', '.']) {
         return String::new();
     }
     [".codex", ".claude", ".agents"]
         .iter()
         .map(|b| Path::new(&casa).join(b).join("skills").join(&nome).join("SKILL.md"))
+        .chain([super::skills_home().join(&nome).join("SKILL.md")])
         .find(|p| p.is_file())
         .map(|p| p.to_string_lossy().replace('\\', "/"))
         .unwrap_or_default()
@@ -81,7 +83,9 @@ pub fn trava_skill(nome: String) -> String {
 /// A trava cobra estas duas skills (e o formato de registro delas): sem elas não há como cumprir as etapas.
 #[tauri::command]
 pub fn trava_disponivel() -> bool {
-    ["astra-creative-direction", "astra-level-design"].iter().all(|s| !trava_skill(s.to_string()).is_empty())
+    [["astra-creative-direction", "direcao-criativa-jogos"], ["astra-level-design", "level-design-jogos"]]
+        .iter()
+        .all(|par| par.iter().any(|s| !trava_skill(s.to_string()).is_empty()))
 }
 
 /// Foto dos arquivos antes do turno da IA.

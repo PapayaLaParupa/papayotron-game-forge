@@ -145,7 +145,7 @@ export async function settingsView() {
     h('label.row', { style: { gap: '8px', alignItems: 'center', margin: '6px 0' } }, pOn, h('b', null, 'Painel ligado')),
     pBox,
     h('h3', { style: { margin: '22px 0 4px' } }, 'Trava do ChatGPT como IA principal'),
-    h('p.dim', null, 'Quando o ChatGPT (Codex) é a IA principal, o app exige etapas: direção criativa → planta e concepts → fatia jogável → fatia visual → expansão → aceite. O app roda os validadores, desfaz o que for escrito fora da etapa (com cópia em quarentena) e as aprovações são suas. Só funciona com as skills astra-creative-direction e astra-level-design instaladas no Codex. Para tarefa pequena, use "Pular etapa" no painel ou desligue aqui.'),
+    h('p.dim', null, 'Quando o ChatGPT (Codex) é a IA principal, o app exige etapas: direção criativa → planta e concepts → fatia jogável → fatia visual → expansão → aceite. O app roda os validadores, desfaz o que for escrito fora da etapa (com cópia em quarentena) e as aprovações são suas. As skills que ela cobra (direção criativa e level design) precisam estar instaladas. Para tarefa pequena, use "Pular etapa" no painel ou desligue aqui.'),
     h('label.row', { style: { gap: '8px', alignItems: 'center', margin: '6px 0' } }, travaOn, h('b', null, 'Trava ligada')),
     h('h3', { style: { margin: '22px 0 4px' } }, 'Sogni'),
     h('p.dim', null, 'Imagem, edição, imagem → 3D, vídeo, música e voz na aba Mídia e no Personagem. A IA dos projetos recebe a mesma chave (SOGNI_API_KEY). Pegue a chave no painel da sua conta Sogni. O SDK é instalado pelo app (precisa do Node.js).'),

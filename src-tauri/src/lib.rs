@@ -1149,7 +1149,29 @@ fn keep_awake(on: bool) {
 // sempre igual ao normal), senão a cópia embutida na compilação (para quem recebe o app sem a skill).
 const GP_EXTRA: &str = include_str!("../../docs/game-protocol-papayotron.md");
 /// Kit de skills do app (pasta skills/ do repositório): caminho "skill/arquivo" e conteúdo.
-const KIT_FILES: [(&str, &str); 50] = [
+const KIT_FILES: [(&str, &str); 72] = [
+    ("arte-de-mundos-jogos/SKILL.md", include_str!("../../skills/arte-de-mundos-jogos/SKILL.md")),
+    ("arte-de-mundos-jogos/references/mapas-ambientes.md", include_str!("../../skills/arte-de-mundos-jogos/references/mapas-ambientes.md")),
+    ("arte-de-mundos-jogos/references/menus-ui.md", include_str!("../../skills/arte-de-mundos-jogos/references/menus-ui.md")),
+    ("arte-de-mundos-jogos/references/modelos-materiais.md", include_str!("../../skills/arte-de-mundos-jogos/references/modelos-materiais.md")),
+    ("arte-de-mundos-jogos/scripts/qa_board.py", include_str!("../../skills/arte-de-mundos-jogos/scripts/qa_board.py")),
+    ("direcao-criativa-jogos/SKILL.md", include_str!("../../skills/direcao-criativa-jogos/SKILL.md")),
+    ("direcao-criativa-jogos/references/aplicar-skills.md", include_str!("../../skills/direcao-criativa-jogos/references/aplicar-skills.md")),
+    ("direcao-criativa-jogos/references/contrato.md", include_str!("../../skills/direcao-criativa-jogos/references/contrato.md")),
+    ("direcao-criativa-jogos/references/decisoes.md", include_str!("../../skills/direcao-criativa-jogos/references/decisoes.md")),
+    ("direcao-criativa-jogos/references/registro-exemplo.json", include_str!("../../skills/direcao-criativa-jogos/references/registro-exemplo.json")),
+    ("direcao-criativa-jogos/scripts/creative_gate.py", include_str!("../../skills/direcao-criativa-jogos/scripts/creative_gate.py")),
+    ("game-feel-jogos/SKILL.md", include_str!("../../skills/game-feel-jogos/SKILL.md")),
+    ("game-feel-jogos/references/animacoes.md", include_str!("../../skills/game-feel-jogos/references/animacoes.md")),
+    ("game-feel-jogos/references/combate-movimento.md", include_str!("../../skills/game-feel-jogos/references/combate-movimento.md")),
+    ("game-feel-jogos/references/efeitos-timing.md", include_str!("../../skills/game-feel-jogos/references/efeitos-timing.md")),
+    ("game-feel-jogos/references/gameplay-qa.md", include_str!("../../skills/game-feel-jogos/references/gameplay-qa.md")),
+    ("game-feel-jogos/scripts/frame_strip.py", include_str!("../../skills/game-feel-jogos/scripts/frame_strip.py")),
+    ("game-feel-jogos/scripts/timeline_check.py", include_str!("../../skills/game-feel-jogos/scripts/timeline_check.py")),
+    ("level-design-jogos/SKILL.md", include_str!("../../skills/level-design-jogos/SKILL.md")),
+    ("level-design-jogos/references/contract.md", include_str!("../../skills/level-design-jogos/references/contract.md")),
+    ("level-design-jogos/references/example.json", include_str!("../../skills/level-design-jogos/references/example.json")),
+    ("level-design-jogos/scripts/level_gate.py", include_str!("../../skills/level-design-jogos/scripts/level_gate.py")),
     ("animacao-a-partir-de-video/SKILL.md", include_str!("../../skills/animacao-a-partir-de-video/SKILL.md")),
     ("assets-e-cenas-3d/SKILL.md", include_str!("../../skills/assets-e-cenas-3d/SKILL.md")),
     ("assets-e-cenas-3d/references/fachada-modular.md", include_str!("../../skills/assets-e-cenas-3d/references/fachada-modular.md")),

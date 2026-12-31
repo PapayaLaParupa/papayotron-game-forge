@@ -12,11 +12,15 @@ const lerTexto = async (p) => { try { return await call('read_text', { path: p }
 export const ler = (project) => call('trava_ler', { project });
 const gravar = (project, estado) => call('trava_gravar', { project, estado });
 
+// Quem não tem a versão própria da skill usa a que vem com o app.
+const NEUTRA = { 'astra-creative-direction': 'direcao-criativa-jogos', 'astra-level-design': 'level-design-jogos', 'astra-game-feel': 'game-feel-jogos', 'astra-world-art': 'arte-de-mundos-jogos' };
 let todas = null;
 async function skillsPc() { return todas ||= (await call('list_skills')) || []; }
 /** Skills da etapa: as da própria etapa, o protocolo do app e as que o usuário marcou na rodada. */
 async function skillsDaEtapa(estado) {
-  const nomes = new Set(['game-protocol-papayotron', ...etapaDe(estado.etapa).skills, ...(estado.marcadas || [])]);
+  const daEtapa = [];
+  for (const n of etapaDe(estado.etapa).skills) daEtapa.push(NEUTRA[n] && !(await call('trava_skill', { nome: n })) ? NEUTRA[n] : n);
+  const nomes = new Set(['game-protocol-papayotron', ...daEtapa, ...(estado.marcadas || [])]);
   return [...nomes];
 }
 async function caminhoSkill(nome) {

@@ -1,0 +1,134 @@
+{
+  "schema": 1,
+  "plan": {
+    "mode": "creative",
+    "scope": "Uma sala de demo fictícia: arquivo de uma estação meteorológica; nenhum mapa novo.",
+    "intent": "Encontrar o diário de uma pesquisadora durante uma tempestade.",
+    "player_experience": "Ler o ritmo de rajadas e escolher quando e por onde atravessar, sem esperar uma explicação textual.",
+    "gap": "Baseline literal usa porta e chave sem que a tempestade interfira na escolha.",
+    "thesis": "Quando mais cômodos competirem com uma travessia que usa a tempestade, vence a travessia.",
+    "tradeoff": "Não reproduzir o mapa inteiro; provar o efeito no arquivo e preservar a saída já existente.",
+    "budget": "Exemplo ilustrativo: uma sessão curta, ativos e sistemas já disponíveis.",
+    "stop_condition": "No limite definido pela rodada, salvar uma prova parcial sem fechar.",
+    "out_of_scope": "Não alterar inventário, motor, roteiro aprovado, rede ou geração paga de ativos.",
+    "baseline": "Porta comum: encontra a chave no corredor, abre a porta e pega o diário.",
+    "sources": [
+      {
+        "id": "S1",
+        "kind": "user",
+        "path": "design/brief.md",
+        "anchor": "Pedido e restrições",
+        "fact": "Salvar o diário e preservar a saída; tempestade é a premissa."
+      }
+    ],
+    "requirements": [
+      {
+        "id": "R1",
+        "source": "S1",
+        "rule": "O diário permanece recuperável e a saída funciona.",
+        "test": "Percorrer rota normal, pegar diário e sair."
+      }
+    ],
+    "alternatives": [
+      {
+        "id": "A",
+        "mechanism": "Chave estática no corredor",
+        "action": "Pegar chave",
+        "state": "Porta destrancada",
+        "feedback": "Maçaneta abre",
+        "consequence": "Diário recuperado.",
+        "premise_link": "Estação como cenário; tempestade só de fundo.",
+        "cost_risk": "Baixo custo, pouco impacto da tempestade.",
+        "falsifier": "Jogador percorre sem perceber as rajadas.",
+        "decision_reason": "Baseline rejeitado para a oportunidade específica; serve como comparação."
+      },
+      {
+        "id": "B",
+        "mechanism": "Janela de travessia sinalizada por rajadas e bandeirola",
+        "action": "Observar bandeirola e atravessar quando acalma",
+        "state": "Passagem temporariamente livre",
+        "feedback": "Bandeirola perde tensão, som abaixa e folhas param",
+        "consequence": "Jogador atravessa com segurança ou recua e tenta de novo",
+        "premise_link": "Estação possui instrumentos de vento; a tempestade afeta escolha.",
+        "cost_risk": "Uma alternância local; evitar espera excessiva e oferecer retorno.",
+        "falsifier": "Sem coaching o jogador não reconhece sinal ou não consegue recuperar tentativa.",
+        "decision_reason": "Selecionada: usa ambiente e sinais existentes para transformar a premissa em ação."
+      },
+      {
+        "id": "C",
+        "mechanism": "Reorganizar estantes para formar abrigo e mudar o caminho",
+        "action": "Empurrar uma estante",
+        "state": "Nova passagem protegida",
+        "feedback": "Trilho e poeira, vento muda de direção",
+        "consequence": "Abre atalho permanente.",
+        "premise_link": "Mobiliário e tempestade fazem parte do espaço.",
+        "cost_risk": "Precisa manipulação física nova e teste de colisores.",
+        "falsifier": "Estante trava a única saída.",
+        "decision_reason": "Rejeitada neste recorte por custo de física e risco de bloqueio."
+      }
+    ],
+    "selected": "B",
+    "baseline_id": "A",
+    "contribution": {
+      "gap": "A tempestade não modifica comportamento no baseline.",
+      "delta": "Usar bandeirola, som e folhas para comunicar janela segura.",
+      "identity_test": "Sem vento e instrumentos da estação a escolha de quando atravessar perde função.",
+      "observable_consequence": "Jogador altera o momento da travessia devido aos sinais, sem coaching.",
+      "scope_bound": "Uma passagem existente; sem novo sistema de inventário."
+    },
+    "criteria": [
+      {
+        "id": "C1",
+        "kind": "requirement",
+        "required": true,
+        "covers": [
+          "R1"
+        ],
+        "scenario": "Partida normal, avançar e recuperar diário; usar saída.",
+        "expected": "Diário no estado de objetivo concluído e saída funcional.",
+        "fail_if": "A ação depende de teleporte ou a saída fica bloqueada.",
+        "method": "replay_input"
+      },
+      {
+        "id": "C2",
+        "kind": "experience",
+        "required": true,
+        "covers": [],
+        "scenario": "Mostrar vídeo/experiência sem dica verbal em primeira passagem.",
+        "expected": "Testador identifica ao menos um sinal de janela e decide quando atravessar.",
+        "fail_if": "Aguardar por acaso ou depender de explicação.",
+        "method": "blind_review"
+      },
+      {
+        "id": "C3",
+        "kind": "delta",
+        "required": true,
+        "covers": [],
+        "scenario": "Comparar a mesma rota baseline e alternativa com sinais.",
+        "expected": "Alternativa demonstra mudança no momento da ação em resposta ao vento.",
+        "fail_if": "Só muda aparência ou tocou áudio sem estado.",
+        "method": "paired_replay"
+      },
+      {
+        "id": "C4",
+        "kind": "adversarial",
+        "required": true,
+        "covers": [],
+        "scenario": "Entrar durante rajada e tentar retornar.",
+        "expected": "Retorno possível e tentativa seguinte funciona.",
+        "fail_if": "Softlock ou dano inevitável sem aviso.",
+        "method": "replay_input"
+      }
+    ]
+  },
+  "result": {
+    "status": "paused",
+    "implemented": "Exemplo fictício; não é entrega",
+    "critique": "Não existe implementação real neste exemplo",
+    "iteration": "Não executada",
+    "reviewer": "Nenhum",
+    "review_type": "self_review",
+    "review_limits": "Apenas ilustração de esquema; nenhuma avaliação real",
+    "evaluations": []
+  }
+}

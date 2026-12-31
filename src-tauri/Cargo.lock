@@ -2228,7 +2228,7 @@ dependencies = [
 
 [[package]]
 name = "papayotron"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "base64 0.22.1",
  "reqwest 0.12.28",
