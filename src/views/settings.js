@@ -22,6 +22,8 @@ export async function settingsView() {
   const saveGuard = async () => { s.five_guard = guard.value; s.resume_off = !autoRes.checked; await saveSettings(); toast('Vigia do limite de 5 h salvo.', 'ok'); };
   guard.addEventListener('change', saveGuard); autoRes.addEventListener('change', saveGuard);
   const usage = h('span.muted', null, '—');
+  const travaOn = h('input', { type: 'checkbox', checked: s.trava_astra !== false });
+  travaOn.addEventListener('change', async () => { s.trava_astra = travaOn.checked; await saveSettings(); toast(travaOn.checked ? 'Trava ligada (vale a partir da próxima mensagem).' : 'Trava desligada.', 'ok'); });
   // Textos do aviso e da retomada: guardados vazios enquanto forem iguais ao padrão do app.
   const caixaTexto = (chave, padrao) => {
     const t = h('textarea', { rows: 5, value: s[chave] || padrao, style: { width: '100%' } });
@@ -142,6 +144,9 @@ export async function settingsView() {
     h('p.dim', null, 'Mostra no celular o andamento dos projetos: quem está trabalhando, rodada, uso, conversa e prints. Só leitura. Funciona em casa e fora pelo Tailscale (rede privada; não abre porta no roteador). O PC precisa estar ligado, acordado e com o Papayotron aberto. Quem tiver o link vê o painel, então não compartilhe.'),
     h('label.row', { style: { gap: '8px', alignItems: 'center', margin: '6px 0' } }, pOn, h('b', null, 'Painel ligado')),
     pBox,
+    h('h3', { style: { margin: '22px 0 4px' } }, 'Trava do ChatGPT como IA principal'),
+    h('p.dim', null, 'Quando o ChatGPT (Codex) é a IA principal, o app exige etapas: direção criativa → planta e concepts → fatia jogável → fatia visual → expansão → aceite. O app roda os validadores, desfaz o que for escrito fora da etapa (com cópia em quarentena) e as aprovações são suas. Só funciona com as skills astra-creative-direction e astra-level-design instaladas no Codex. Para tarefa pequena, use "Pular etapa" no painel ou desligue aqui.'),
+    h('label.row', { style: { gap: '8px', alignItems: 'center', margin: '6px 0' } }, travaOn, h('b', null, 'Trava ligada')),
     h('h3', { style: { margin: '22px 0 4px' } }, 'Sogni'),
     h('p.dim', null, 'Imagem, edição, imagem → 3D, vídeo, música e voz na aba Mídia e no Personagem. A IA dos projetos recebe a mesma chave (SOGNI_API_KEY). Pegue a chave no painel da sua conta Sogni. O SDK é instalado pelo app (precisa do Node.js).'),
     (() => {

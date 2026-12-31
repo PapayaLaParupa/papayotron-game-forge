@@ -6,6 +6,7 @@ import { app, saveSettings } from '../main.js';
 import { loadCards } from './kanban.js';
 import { autoSnap } from './history.js';
 import { criticoFila } from '../critico.js';
+import * as trava from '../trava.js';
 import { estruturaCfg, estruturaVale, montarRastreio, lerRastreio, secoesFaltando, docEstrutura, nomeRastreio, nomeBrief } from '../estrutura.js';
 import { dentroDaPausa, fimDaPausa, rodadaTerminou, temRelatorio, podeComecar, ultimaRodada } from '../maratona-core.js';
 
@@ -110,6 +111,17 @@ export function resumoDoPainel(path) {
     prints: [...new Set(prints.reverse())].slice(0, 8),
     mensagens: falas.slice(-12).map((i) => ({ tipo: i.kind === 'feito' ? 'app' : i.kind, texto: corta(String(i.text), 1500) })),
   };
+}
+
+// ---------------------------------------------------------------- trava do ChatGPT (etapas)
+async function fimDaTrava(path, texto) {
+  const s = st(path);
+  try {
+    const { avisos, enviar } = await trava.depoisDoTurno(path, texto);
+    for (const t of avisos) s.items.push({ kind: 'app', text: t });
+    s.trava = await trava.ler(path); touch(path);
+    if (enviar) await sendMessage({ path }, enviar, { app: true });
+  } catch (e) { s.items.push({ kind: 'app', text: 'Trava: falha ao conferir o turno: ' + e }); touch(path); }
 }
 
 // ---------------------------------------------------------------- imagens no chat
@@ -266,6 +278,7 @@ export function initClaudeEvents() {
       setTimeout(() => maratonaTick(project), 3000);
       verificarRodadaCompleta(project);
       checarBrief(project);
+      if (s.sessEngine === 'codex' && trava.travaVale('codex')) fimDaTrava(project, e.result);
       s.items.push({ kind: 'sys', text: `${e.subtype === 'success' ? 'Pronto' : e.subtype === 'error_during_execution' ? 'Interrompido' : 'Parou (' + e.subtype + ')'} · ${secs >= 60 ? Math.round(secs / 60) + ' min' : secs + ' s'} · ${e.num_turns || 0} passos` });
       saveChat(project);
     }
@@ -470,8 +483,15 @@ export async function sendMessage(p, text, opts = {}) {
   if (!opts.app && s.pause?.pendente && (s.pause.maratona || !s.pause.resetAt || Date.now() >= s.pause.resetAt * 1000)) { s.pause = null; savePause(p.path); s.items.push({ kind: 'app', text: 'Retomada automática cancelada (você mandou uma mensagem).' }); }
   if (!s.alive) await startSession(p);
   s.items.push({ kind: 'user', text, imgs: imgs.length ? imgs : undefined, sent: imgs.length ? sent : undefined, queued: s.running });
+  const jaTrabalhava = s.items.at(-1)?.queued === true;
   s.running = true;
-  try { await call('claude_send', { project: p.path, text: sent, images: imgs.length ? imgs : null }); } catch (e) { toast(String(e), 'bad'); s.running = false; }
+  let extra = '';
+  if (trava.travaVale(motorDe(p.path))) {
+    // Sem a foto e o arquivo da etapa a mensagem não vai: a trava não pode falhar aberta.
+    try { extra = await trava.antesDeEnviar(p.path, s.round?.n, s.round?.skills, jaTrabalhava); s.trava = await trava.ler(p.path); }
+    catch (e) { s.running = false; s.items.push({ kind: 'app', text: 'Trava: não mandei a mensagem, porque não consegui preparar a etapa (' + e + '). Desligue a trava em Ajustes se precisar seguir sem ela.' }); touch(p.path); return; }
+  }
+  try { await call('claude_send', { project: p.path, text: sent + extra, images: imgs.length ? imgs : null }); } catch (e) { toast(String(e), 'bad'); s.running = false; }
   touch(p.path);
 }
 /** A IA entregou o relatório da rodada (R<n> em lore/sessoes, escrito depois do início)? Então a rodada está
@@ -491,6 +511,8 @@ async function verificarRodadaCompletaAgora(path, modo) {
   if (!r) return false;
   if (r.completa) return true;
   if (s.running && modo === 'resposta') return false;
+  // Com a trava do ChatGPT ligada, relatório escrito não basta: o ciclo de etapas precisa ter fechado.
+  if (modo !== 'orcamento' && trava.travaVale(motorDe(path))) { const t = await trava.ler(path).catch(() => null); if (t && t.ciclo === +r.n && t.status !== 'concluido') return false; }
   let ents = []; try { ents = await call('list_dir', { path: join(path, 'lore', 'sessoes') }) || []; } catch { return false; }
   if (!temRelatorio(ents, r.n, r.inicio ? Date.parse(r.inicio) : 0)) return false;
   const usado = r.base != null && s.usage.week != null && (r.motor || 'claude') === (s.usage.motor || 'claude') ? s.usage.week - r.base : null;
@@ -925,6 +947,7 @@ export async function chatView(p) {
   };
   const renderSide = () => {
     clear(side);
+    if (s.trava && trava.travaVale(motorDe(p.path))) side.append(trava.painelTrava(s.trava, { project: p.path, repintar: () => touch(p.path), mandar: (t) => sendMessage(p, t, { app: true }), avisar: (t) => { s.items.push({ kind: 'app', text: t }); touch(p.path); } }));
     // progresso pela rodada do kanban
     const r = s.round;
     const cards = s.cards.filter(c => r && String(c.rodada) === String(r.n) && c.status !== 'recusado');
@@ -1031,6 +1054,7 @@ export async function chatView(p) {
     renderLog(); renderSide();
   };
   s.render = render;
+  trava.ler(p.path).then((t) => { s.trava = t; touch(p.path); }).catch(() => { });
   // Delegações ao Gemini deste projeto (a IA manda pelo Bash; aqui só mostra e deixa cancelar).
   const loadGemini = async () => {
     if (!app.settings.gemini_enabled && !s.gemini?.ativos?.length) { s.gemini = null; return; }

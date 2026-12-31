@@ -19,6 +19,7 @@ use std::os::windows::process::CommandExt;
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 mod painel;
+mod trava;
 
 fn hide(cmd: &mut Command) -> &mut Command {
     #[cfg(windows)]
@@ -76,6 +77,9 @@ struct Settings {
     aviso_texto: String,
     #[serde(default)]
     retomada_texto: String,
+    /// Etapas obrigatórias quando o ChatGPT é a IA principal. Padrão: ligado.
+    #[serde(default = "default_true")]
+    trava_astra: bool,
     /// Pacotes de skills do usuário: [{nome, skills:[…]}].
     #[serde(default)]
     pacotes: Value,
@@ -177,6 +181,7 @@ impl Default for Settings {
             resume_off: false,
             aviso_texto: String::new(),
             retomada_texto: String::new(),
+            trava_astra: true,
             pacotes: Value::Null,
             painel_on: false,
             painel_chave: String::new(),
@@ -633,6 +638,9 @@ fn claude_start(
         c.args(&args);
         c
     };
+    if engine == "codex" && get_settings().trava_astra && trava::trava_disponivel() {
+        cmd.env("PAPAYOTRON_TRAVA", "1");
+    }
     cmd
         .current_dir(&project)
         .env("PAPAYOTRON", "1")
@@ -2241,7 +2249,7 @@ pub fn run() {
             gemx, gemx_target, gemx_install, gemini, gemini_today, keep_awake, list_skills, list_drives, dir_stats, move_project,
             hist_estimate, hist_snapshot, hist_log, hist_changes, hist_diff, hist_blob, hist_restore,
             gen3d, claude_oneshot, copy_file, assets_scan, gallery_add, novelai,
-            painel::painel_publicar, painel::painel_info, skill_status, skill_reinstall, app_data_dir, detect_tools, agentes, sogni_install, duplicate_project, delete_project
+            trava::trava_ler, trava::trava_gravar, trava::trava_foto, trava::trava_guarda, trava::trava_gate, trava::trava_skill, trava::trava_disponivel, painel::painel_publicar, painel::painel_info, skill_status, skill_reinstall, app_data_dir, detect_tools, agentes, sogni_install, duplicate_project, delete_project
         ])
         .build(tauri::generate_context!())
         .expect("erro ao iniciar o Papayotron")

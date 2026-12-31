@@ -19,6 +19,22 @@ const readJ = (f) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } ca
 const writeJ = (f, v) => { const t = f + '.tmp'; fs.writeFileSync(t, JSON.stringify(v, null, 1)); fs.renameSync(t, f); };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// Trava do ChatGPT: agente que escreve só sai em etapa de construção e com pacote completo.
+function travaBarra(pasta, tarefa) {
+  if (!process.env.PAPAYOTRON_TRAVA) return '';
+  try {
+    const dados = process.env.PAPAYOTRON_DATA || path.join(process.env.APPDATA || '.', 'Papayotron');
+    const idx = JSON.parse(fs.readFileSync(path.join(dados, 'travas', 'indice.json'), 'utf8'));
+    const alvo = pasta.toLowerCase().replace(/\\/g, '/');
+    const chave = Object.keys(idx).find((k) => alvo === k || alvo.startsWith(k + '/'));
+    if (!chave) return 'Trava do Papayotron: este projeto ainda não tem etapa aberta; use --so-leitura.';
+    const e = JSON.parse(fs.readFileSync(idx[chave], 'utf8'));
+    if (e.status !== 'concluido' && (e.etapa === 'direcao' || e.etapa === 'planta')) return 'Trava do Papayotron: a etapa atual é de planejamento; agentes que escrevem só depois de aprovada (use --so-leitura).';
+    const faltam = ['Skills:', 'Arquivos:', 'Critérios:'].filter((k) => !new RegExp('^\\W*' + k, 'mi').test(tarefa));
+    return faltam.length ? 'Trava do Papayotron: o arquivo de tarefa precisa das linhas ' + faltam.join(', ') : '';
+  } catch (e) { return 'Trava do Papayotron: não li o estado das etapas (' + e.message + ').'; }
+}
+
 function args(argv) {
   const o = { _: [] };
   for (let i = 0; i < argv.length; i++) {
@@ -322,6 +338,8 @@ async function aguardar(id, maxS) {
     if (!tarefa.trim()) return done({ ok: false, error: 'passe --tarefa ARQUIVO.md ou --texto' }, 1);
     const soLeitura = !!o['so-leitura'];
     if (!soLeitura && (!o.escopo || o.escopo === true)) return done({ ok: false, error: 'passe --escopo "<pastas ou arquivos que ele pode editar>" (ou --so-leitura para revisão/avaliação)' }, 1);
+    const barrado = !soLeitura && travaBarra(pasta, tarefa);
+    if (barrado) return done({ ok: false, error: barrado }, 1);
     const id = Date.now().toString(36) + '-' + process.pid;
     const job = { id, estado: 'fila', criado: Date.now(), cli, modelo: String(o.modelo), provedor: o.provedor && o.provedor !== true ? String(o.provedor) : '', esforco: o.esforco && o.esforco !== true ? String(o.esforco) : '', titulo: String(o.titulo || 'tarefa').slice(0, 120), pasta, escopo: soLeitura ? '' : String(o.escopo), soLeitura, tarefa };
     writeJ(jobFile(id), job); fs.writeFileSync(logFile(id), '');

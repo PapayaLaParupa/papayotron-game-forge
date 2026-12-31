@@ -8,6 +8,8 @@ import { settingsView } from './views/settings.js';
 import { assistenteFerramentas, salvarFerramentasDoc } from './ferramentas.js';
 import { initClaudeEvents } from './views/chat.js';
 import { initPainel } from './painel.js';
+import { conferirSkills } from './trava.js';
+import './seguro.js';
 
 export const app = { settings: null, route: 'library', project: null, tab: 'chat' };
 /** Pasta da mídia geral (fora dos projetos): Ajustes › Geral, padrão Documentos\Papayotron\Midia. */
@@ -55,6 +57,7 @@ app.settings = await call('get_settings');
 }
 initClaudeEvents();
 initPainel();
+await conferirSkills();
 go('library');
 // Primeira abertura: pergunta quais ferramentas a pessoa tem. Depois, só regrava ferramentas.md (vale para todos os projetos).
 if (!app.settings.onboarding_ok) assistenteFerramentas(); else salvarFerramentasDoc().catch(() => { });
