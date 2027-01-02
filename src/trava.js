@@ -55,7 +55,9 @@ export async function garantir(project, ciclo, marcadas) {
 export async function antesDeEnviar(project, ciclo, marcadas, trabalhando) {
   const e = await garantir(project, ciclo, marcadas);
   if (e.status === 'concluido') return '';
-  if (!trabalhando || !e.arvore) { e.arvore = await call('trava_foto', { project }); await gravar(project, e); }
+  // Só as etapas de planejamento desfazem escrita: nas outras não há o que fotografar.
+  const livres = etapaDe(e.etapa).livres;
+  if (livres && (!trabalhando || !e.arvore)) { e.arvore = await call('trava_foto', { project, livres }); await gravar(project, e); }
   if (e.status === 'pausado') { e.status = 'trabalhando'; e.falhas = 0; await gravar(project, e); }
   return `\n\n[Trava do Papayotron: etapa "${etapaDe(e.etapa).nome}" da R${e.ciclo}. Leia .papayotron/trava-etapa.md e siga. Quando as entregas estiverem prontas, termine com ${MARCA}.]`;
 }
@@ -92,7 +94,7 @@ export async function depoisDoTurno(project, texto) {
   if (etapa.livres && e.arvore) {
     try {
       const desfeitos = await call('trava_guarda', { project, arvore: e.arvore, livres: etapa.livres });
-      if (desfeitos.length) avisos.push(`Trava: ${desfeitos.length} arquivo(s) escritos fora da etapa "${etapa.nome}" foram desfeitos (cópia em .papayotron/quarentena): ${desfeitos.slice(0, 8).join(', ')}${desfeitos.length > 8 ? '…' : ''}`);
+      if (desfeitos.length) avisos.push(`Trava: ${desfeitos.length} arquivo(s) escritos fora da etapa "${etapa.nome}" foram desfeitos ou marcados (cópia do que a IA escreveu em .papayotron/quarentena): ${desfeitos.slice(0, 8).join(', ')}${desfeitos.length > 8 ? '…' : ''}`);
     } catch (x) { avisos.push('Trava: não consegui conferir os arquivos deste turno: ' + x); e.status = 'pausado'; await gravar(project, e); return { avisos, enviar: null }; }
   }
   if (!String(texto || '').toLowerCase().includes(MARCA)) return { avisos, enviar: null };

@@ -8,8 +8,13 @@ use std::process::Command;
 
 const CRIATIVO: &str = include_str!("gates/creative_gate.py");
 const NIVEL: &str = include_str!("gates/level_gate.py");
-/// Nunca entram na foto (cache, builds, dependências, a própria quarentena).
-const FORA: &str = ".godot/\nnode_modules/\n.git/\n__pycache__/\n/build/\n/builds/\n/export/\n/target/\n.papayotron/quarentena/\n";
+/// Nunca entram na foto: cache, dependências e versionamento (em qualquer nível) e builds (na raiz).
+const FORA: [&str; 4] = [".godot", "node_modules", ".git", "__pycache__"];
+const FORA_RAIZ: [&str; 5] = ["build", "builds", "export", "target", ".papayotron/quarentena"];
+/// Só guarda cópia do que é código, cena e configuração: o resto é grande e a foto precisa ser rápida.
+const TEXTO: [&str; 30] = ["gd", "tscn", "tres", "godot", "cfg", "import", "uid", "gdshader", "shader", "json", "md", "txt", "csv", "py", "js", "mjs", "cjs", "ts", "cs", "lua", "html", "css", "yaml", "yml", "toml", "xml", "svg", "ps1", "cmd", "bat"];
+const MAX_COPIA: u64 = 2 * 1024 * 1024;
+static VEZ: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 fn pasta(project: &str) -> PathBuf {
     let mut h = std::collections::hash_map::DefaultHasher::new();
@@ -35,32 +40,82 @@ pub fn trava_gravar(project: String, estado: Value) -> Result<(), String> {
     fs::write(idx, serde_json::to_string(&m).unwrap()).map_err(|e| e.to_string())
 }
 
-fn git(project: &str, args: &[&str]) -> Result<String, String> {
-    let dir = pasta(project).join("git");
-    let mut c = Command::new("git");
-    c.args(["-c", "safe.directory=*", "-c", "core.autocrlf=false", "-c", "core.longpaths=true", "-c", "core.quotepath=false",
-        "-c", "gc.auto=0", "--literal-pathspecs"])
-        .args(args)
-        .env("GIT_DIR", &dir)
-        .env("GIT_WORK_TREE", project)
-        .current_dir(project);
-    super::hide(&mut c);
-    let out = c.output().map_err(|e| format!("git não encontrado: {e}"))?;
-    if !out.status.success() {
-        return Err(format!("git {}: {}", args[0], String::from_utf8_lossy(&out.stderr).trim()));
+/// relativo -> (tamanho, data em ns)
+type Foto = std::collections::BTreeMap<String, (u64, u128)>;
+
+fn varrer(raiz: &Path, dir: &Path, livres: &[String], f: &mut Foto) {
+    let Ok(itens) = fs::read_dir(dir) else { return };
+    for e in itens.flatten() {
+        let caminho = e.path();
+        let Ok(rel) = caminho.strip_prefix(raiz) else { continue };
+        let rel = rel.to_string_lossy().replace('\\', "/");
+        let Ok(m) = e.metadata() else { continue };
+        if m.is_dir() {
+            let nome = e.file_name().to_string_lossy().to_lowercase();
+            let fora = FORA.contains(&nome.as_str()) || FORA_RAIZ.contains(&rel.to_lowercase().as_str());
+            if !fora && !liberado(&format!("{rel}/"), livres) {
+                varrer(raiz, &caminho, livres, f);
+            }
+        } else if m.is_file() && !liberado(&rel, livres) {
+            let data = m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_nanos()).unwrap_or(0);
+            f.insert(rel, (m.len(), data));
+        }
     }
-    Ok(String::from_utf8_lossy(&out.stdout).to_string())
 }
 
-fn foto(project: &str) -> Result<String, String> {
-    let dir = pasta(project).join("git");
-    if !dir.join("HEAD").exists() {
-        git(project, &["init", "-q"])?;
+fn copia(project: &str, rel: &str, v: (u64, u128)) -> PathBuf {
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    (rel, v.0, v.1).hash(&mut h);
+    pasta(project).join("copias").join(format!("{:016x}", h.finish()))
+}
+
+fn copiavel(rel: &str, tamanho: u64) -> bool {
+    let ext = Path::new(rel).extension().map(|x| x.to_string_lossy().to_lowercase()).unwrap_or_default();
+    tamanho <= MAX_COPIA && TEXTO.contains(&ext.as_str())
+}
+
+fn apagar_tudo(p: &Path) {
+    // Os objetos do git são só leitura no Windows.
+    if let Ok(itens) = fs::read_dir(p) {
+        for e in itens.flatten() {
+            let c = e.path();
+            if c.is_dir() {
+                apagar_tudo(&c);
+            } else {
+                if let Ok(m) = fs::metadata(&c) {
+                    let mut perm = m.permissions();
+                    perm.set_readonly(false);
+                    let _ = fs::set_permissions(&c, perm);
+                }
+                let _ = fs::remove_file(&c);
+            }
+        }
     }
-    let _ = fs::create_dir_all(dir.join("info"));
-    fs::write(dir.join("info").join("exclude"), FORA).map_err(|e| e.to_string())?;
-    git(project, &["add", "-A"])?;
-    Ok(git(project, &["write-tree"])?.trim().to_string())
+    let _ = fs::remove_dir(p);
+}
+
+fn foto(project: &str, livres: &[String]) -> Result<String, String> {
+    let _vez = VEZ.lock().unwrap_or_else(|e| e.into_inner());
+    // Versões até a 0.2.3 copiavam o projeto inteiro com git: em projeto grande, gigabytes. Fora.
+    apagar_tudo(&pasta(project).join("git"));
+    let raiz = Path::new(project);
+    if !raiz.is_dir() {
+        return Err("pasta do projeto não encontrada".into());
+    }
+    let mut f = Foto::new();
+    varrer(raiz, raiz, livres, &mut f);
+    fs::create_dir_all(pasta(project).join("copias")).map_err(|e| e.to_string())?;
+    // As cópias que já existem de fotos anteriores não são refeitas.
+    let guardadas: std::collections::HashSet<std::ffi::OsString> = fs::read_dir(pasta(project).join("copias")).map_err(|e| e.to_string())?.flatten().map(|e| e.file_name()).collect();
+    for (rel, v) in f.iter().filter(|(rel, v)| copiavel(rel, v.0)) {
+        let dest = copia(project, rel, *v);
+        if !dest.file_name().is_some_and(|n| guardadas.contains(n)) {
+            fs::copy(raiz.join(rel), &dest).map_err(|e| format!("{rel}: {e}"))?;
+        }
+    }
+    let id = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0).to_string();
+    fs::write(pasta(project).join("foto.json"), serde_json::to_string(&json!({ "id": id, "arquivos": f })).unwrap()).map_err(|e| e.to_string())?;
+    Ok(id)
 }
 
 /// SKILL.md das pastas pessoais (Codex, Claude). Vazio = não é uma skill pessoal.
@@ -88,10 +143,10 @@ pub fn trava_disponivel() -> bool {
         .all(|par| par.iter().any(|s| !trava_skill(s.to_string()).is_empty()))
 }
 
-/// Foto dos arquivos antes do turno da IA.
+/// Foto dos arquivos antes do turno da IA (`livres` = o que a etapa pode escrever e não precisa de foto).
 #[tauri::command]
-pub async fn trava_foto(project: String) -> Result<String, String> {
-    foto(&project)
+pub async fn trava_foto(project: String, livres: Vec<String>) -> Result<String, String> {
+    foto(&project, &livres)
 }
 
 fn liberado(rel: &str, livres: &[String]) -> bool {
@@ -103,28 +158,53 @@ fn liberado(rel: &str, livres: &[String]) -> bool {
 }
 
 fn guarda(project: &str, arvore: &str, livres: &[String], carimbo: u64) -> Result<Vec<String>, String> {
-    foto(project)?;
-    let diff = git(project, &["diff", "--cached", "--name-status", "--no-renames", "-z", arvore])?;
-    let mut partes = diff.split('\0');
+    let _vez = VEZ.lock().unwrap_or_else(|e| e.into_inner());
+    let salvo: Value = fs::read_to_string(pasta(project).join("foto.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).ok_or("a foto deste turno sumiu")?;
+    if salvo["id"].as_str() != Some(arvore) {
+        return Err("a foto deste turno foi substituída".into());
+    }
+    let antes: Foto = serde_json::from_value(salvo["arquivos"].clone()).map_err(|e| e.to_string())?;
+    let raiz = Path::new(project);
+    let mut agora = Foto::new();
+    varrer(raiz, raiz, livres, &mut agora);
+    let quarentena = raiz.join(".papayotron").join("quarentena").join(carimbo.to_string());
     let mut desfeitos = vec![];
-    let quarentena = Path::new(project).join(".papayotron").join("quarentena").join(carimbo.to_string());
-    while let (Some(st), Some(rel)) = (partes.next(), partes.next()) {
-        if liberado(rel, livres) {
+    for (rel, v) in &agora {
+        if antes.get(rel) == Some(v) {
             continue;
         }
-        let atual = Path::new(project).join(rel);
-        if atual.is_file() {
-            // Nada é apagado: a versão da IA vai para a quarentena.
-            let dest = quarentena.join(rel);
-            fs::create_dir_all(dest.parent().unwrap()).map_err(|e| e.to_string())?;
-            fs::copy(&atual, &dest).map_err(|e| format!("{rel}: {e}"))?;
+        let atual = raiz.join(rel);
+        let guardada = antes.get(rel).map(|a| copia(project, rel, *a));
+        if guardada.as_ref().is_some_and(|g| !g.exists()) {
+            desfeitos.push(format!("{rel} (mudou, mas não tenho cópia: confira)"));
+            continue;
         }
-        if st.starts_with('A') {
-            fs::remove_file(&atual).map_err(|e| format!("{rel}: {e}"))?;
+        // Nada é apagado: a versão da IA vai para a quarentena.
+        let dest = quarentena.join(rel);
+        fs::create_dir_all(dest.parent().unwrap()).map_err(|e| e.to_string())?;
+        match guardada {
+            Some(g) => {
+                fs::copy(&atual, &dest).map_err(|e| format!("{rel}: {e}"))?;
+                fs::copy(g, &atual).map_err(|e| format!("{rel}: {e}"))?;
+            }
+            None => fs::rename(&atual, &dest).map_err(|e| format!("{rel}: {e}"))?,
+        }
+        desfeitos.push(rel.clone());
+    }
+    for (rel, v) in &antes {
+        // Quem está liberado na etapa não aparece em `agora`.
+        if agora.contains_key(rel) || liberado(rel, livres) {
+            continue;
+        }
+        let g = copia(project, rel, *v);
+        if g.exists() {
+            let atual = raiz.join(rel);
+            fs::create_dir_all(atual.parent().unwrap()).map_err(|e| e.to_string())?;
+            fs::copy(g, &atual).map_err(|e| format!("{rel}: {e}"))?;
+            desfeitos.push(rel.clone());
         } else {
-            git(project, &["checkout", arvore, "--", rel])?;
+            desfeitos.push(format!("{rel} (apagado, e não tenho cópia: confira)"));
         }
-        desfeitos.push(rel.to_string());
     }
     Ok(desfeitos)
 }
@@ -159,6 +239,18 @@ mod tests {
     use super::*;
 
     #[test]
+    #[ignore]
+    fn mede_projeto_real() {
+        let p = std::env::var("MEDIR").unwrap();
+        for vez in 1..=2 {
+            let t = std::time::Instant::now();
+            foto(&p, &["design/".into(), "intel/".into(), "kanban/".into(), "lore/".into(), "concepts/".into(), ".papayotron/".into()]).unwrap();
+            let copias: u64 = fs::read_dir(pasta(&p).join("copias")).unwrap().flatten().map(|e| e.metadata().unwrap().len()).sum();
+            println!("foto {vez}: {:.1} s, cópias {} MB", t.elapsed().as_secs_f32(), copias / 1_000_000);
+        }
+    }
+
+    #[test]
     fn desfaz_so_o_que_esta_fora_da_etapa() {
         let d = std::env::temp_dir().join(format!("papayo-trava-{}", std::process::id()));
         let _ = fs::remove_dir_all(&d);
@@ -166,14 +258,18 @@ mod tests {
         fs::write(d.join("jogo.gd"), "original").unwrap();
         fs::write(d.join("some.gd"), "fica").unwrap();
         let p = d.to_string_lossy().to_string();
-        let arvore = foto(&p).unwrap();
+        fs::write(d.join("modelo.glb"), vec![1u8; 10]).unwrap();
+        fs::create_dir_all(pasta(&p).join("git")).unwrap();
+        let arvore = foto(&p, &["design/".into()]).unwrap();
+        assert!(!pasta(&p).join("git").exists(), "cópia antiga por git some");
+        fs::write(d.join("modelo.glb"), vec![2u8; 20]).unwrap();
         fs::write(d.join("jogo.gd"), "mexido").unwrap();
         fs::write(d.join("novo [1].gd"), "x").unwrap();
         fs::remove_file(d.join("some.gd")).unwrap();
         fs::write(d.join("design").join("plano.md"), "ok").unwrap();
         let mut r = guarda(&p, &arvore, &["design/".into()], 7).unwrap();
         r.sort();
-        assert_eq!(r, ["jogo.gd", "novo [1].gd", "some.gd"]);
+        assert_eq!(r, ["jogo.gd", "modelo.glb (mudou, mas não tenho cópia: confira)", "novo [1].gd", "some.gd"]);
         assert_eq!(fs::read_to_string(d.join("jogo.gd")).unwrap(), "original");
         assert_eq!(fs::read_to_string(d.join("some.gd")).unwrap(), "fica");
         assert!(!d.join("novo [1].gd").exists());
